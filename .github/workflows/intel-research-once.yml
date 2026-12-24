@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   intel-research:
-    if: github.event_name == 'push' && github.event.repository.private == false && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/ci/intel-mac-one-shot-20261223' && github.event.before == 'f68c02192bc3fd9f82643ba017cebfd7cb7d5934' && github.event.head_commit.message == 'Intel research CI once (reviewed source only)' && github.event.forced == false
+    if: github.event_name == 'push' && github.event.repository.private == false && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/ci/intel-mac-one-shot-20261223' && github.event.before == '048f6882c1b53cc0c04aa43ec438f08050e18000' && github.event.head_commit.message == 'Intel research CI second (pinned identity correction only)' && github.event.forced == false
     runs-on: macos-15-intel
     timeout-minutes: 15
     steps:
@@ -216,7 +216,7 @@ jobs:
               if os.environ.get('GITHUB_EVENT_NAME')!='push' or os.environ.get('GITHUB_REPOSITORY')!=a.repo or os.environ.get('GITHUB_REF')!='refs/heads/ci/intel-mac-one-shot-20261223':
                   raise SystemExit('Exact one-time research branch context required')
               event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-              if event.get('deleted') is not False or event.get('forced') is not False or event.get('before')!='f68c02192bc3fd9f82643ba017cebfd7cb7d5934' or event.get('after')!=os.environ.get('GITHUB_SHA') or event.get('head_commit',{}).get('message')!='Intel research CI once (reviewed source only)':
+              if event.get('deleted') is not False or event.get('forced') is not False or event.get('before')!='048f6882c1b53cc0c04aa43ec438f08050e18000' or event.get('after')!=os.environ.get('GITHUB_SHA') or event.get('head_commit',{}).get('message')!='Intel research CI second (pinned identity correction only)':
                   raise SystemExit('Only the initial one-time branch creation trigger is eligible')
               check_repo(a.repo)
               public_metadata_gate()
@@ -698,7 +698,8 @@ jobs:
           cat > macho_audit.py <<'END_REVIEWED_FILE_e504e8c96808'
           """Draft static Mach-O portability screening; native execution required.
           @rpath resolution is not completely established by this screen."""
-          import pathlib,re,subprocess
+          import hashlib,pathlib,re,subprocess
+          from collections import Counter
           MAGIC={bytes.fromhex(s) for s in ('feedface','cefaedfe','feedfacf','cffaedfe','cafebabe','bebafeca','cafebabf','bfbafeca')}
           SYSTEM_PREFIX=('/usr/lib/','/System/Library/')
           def in_bundle(path,app):return pathlib.Path(path).resolve().is_relative_to(app.resolve())
@@ -731,6 +732,55 @@ jobs:
                   found.append((v+(0,0,0))[:3])
               return found
           def out(args):return subprocess.check_output([str(a) for a in args],text=True)
+          # Four exact unmodified identity declarations from the verified, pinned
+          # Python 3.12.16 Intel runtime tarball. Never used for a load or RPATH.
+          IDENTITY_PINS={
+           'Contents/Resources/runtime/lib/itcl4.3.9/libitcl4.3.9.dylib':'53753b67212d94b5d7bb76f267bc937301acc37e453727cdb9ad8115fac65026',
+           'Contents/Resources/runtime/lib/itcl4.3.9/libtcl9itcl4.3.9.dylib':'4c879002608f80c5201af2a3565bb2ccabe0646e79a1d2a17286a2653bd006d0',
+           'Contents/Resources/runtime/lib/thread3.0.7/libtcl9thread3.0.7.dylib':'15757599867424d961cedcf0bb379a0c14dfbf7d4fb66a1714c457cf112df1e5',
+           'Contents/Resources/runtime/lib/thread3.0.7/libthread3.0.7.dylib':'6d130f6d1d0d22a02aba34c368af68cf9b81b436e2ee427fa4a12d0414e88da6',
+          }
+          DYLIB_COMMANDS={'LC_ID_DYLIB','LC_LOAD_DYLIB','LC_LOAD_WEAK_DYLIB','LC_REEXPORT_DYLIB','LC_LAZY_LOAD_DYLIB','LC_LOAD_UPWARD_DYLIB'}
+          def diagnostic_reject(name,p,app,command):
+              kind='absolute-host-redacted' if name.startswith('/') else ('loader-token' if name.startswith('@') else 'bare-or-relative')
+              shown='<redacted-host-prefix>/'+pathlib.PurePosixPath(name).name if name.startswith('/') and not name.startswith(SYSTEM_PREFIX) else name
+              print('Mach-O rejection file='+str(p.relative_to(app))+' command='+command+' path_kind='+kind+' value='+shown)
+              raise ValueError('unconfined native library path')
+          def parse_link_commands(load):
+              commands=[]
+              for block in re.split(r'(?=^Load command \d+\s*$)',load,flags=re.M):
+                  if not re.match(r'^Load command \d+',block):continue
+                  cmd=re.findall(r'^\s*cmd\s+(LC_[A-Z0-9_]+)\s*$',block,re.M)
+                  if len(cmd)!=1:raise ValueError('unparsed Mach-O command')
+                  command=cmd[0]
+                  if command=='LC_DYLD_ENVIRONMENT':raise ValueError('embedded loader environment refused')
+                  if command not in DYLIB_COMMANDS|{'LC_RPATH','LC_LOAD_DYLINKER','LC_ID_DYLINKER'}:
+                      if any(q in command for q in ('DYLIB','RPATH','DYLINKER','FVMLIB')):raise ValueError('unknown linkage command')
+                      continue
+                  field='path' if command=='LC_RPATH' else 'name'
+                  value=re.findall(r'^\s*'+field+r'\s+(.+?) \(offset \d+\)\s*$',block,re.M)
+                  if len(value)!=1:raise ValueError('unparsed Mach-O link field')
+                  commands.append((command,value[0]))
+              return commands
+          def approved_bare_identity(p,app,name):
+              key=p.relative_to(app).as_posix()
+              return key in IDENTITY_PINS and name==p.name and not p.is_symlink() and hashlib.sha256(p.read_bytes()).hexdigest()==IDENTITY_PINS[key]
+          def validate_link_commands(p,app,rt,launch,deps,load):
+              commands=parse_link_commands(load)
+              # Independent otool -L coverage: all declared dylib identities and actual
+              # load names must match as multisets; no name may disappear in parsing.
+              names=re.findall(r'^\s+(.+?) \(compatibility version ',deps,re.M)
+              if Counter(names)!=Counter(n for c,n in commands if c in DYLIB_COMMANDS):
+                  raise ValueError('otool linkage views mismatch')
+              if sum(c=='LC_ID_DYLIB' for c,n in commands)>1:
+                  raise ValueError('multiple dylib identity declarations')
+              for command,name in commands:
+                  if command=='LC_RPATH' and name.startswith('@rpath'):raise ValueError('recursive LC_RPATH')
+                  if safe_link(name,p,app,rt,launch):continue
+                  if command=='LC_ID_DYLIB' and approved_bare_identity(p,app,name):
+                      print('Pinned upstream bare identity accepted (not a dependency):',p.relative_to(app))
+                      continue
+                  diagnostic_reject(name,p,app,command)
           def audit(app,arch):
               app=pathlib.Path(app).resolve();rt=app/'Contents/Resources/runtime/bin/python3';launch=app/'Contents/MacOS/JobBot'
               count=0
@@ -742,16 +792,8 @@ jobs:
                   count+=1
                   if arch not in out(['/usr/bin/lipo','-archs',p]).strip().split():raise ValueError('missing expected Mach-O architecture')
                   deps=out(['/usr/bin/otool','-L',p])
-                  names=re.findall(r'^\s+(.+?) \(compatibility version ',deps,re.M)
                   load=out(['/usr/bin/otool','-l',p])
-                  for block in re.split(r'(?=Load command \d+)',load):
-                      if 'cmd LC_RPATH' in block:
-                          match=re.search(r'^\s*path\s+(.+?) \(offset \d+\)',block,re.M)
-                          if not match:raise ValueError('unparsed LC_RPATH')
-                          name=match.group(1)
-                          if name.startswith('@rpath'):raise ValueError('recursive LC_RPATH')
-                          names.append(name)
-                  if any(not safe_link(n,p,app,rt,launch) for n in names):raise ValueError('unconfined native library path')
+                  validate_link_commands(p,app,rt,launch,deps,load)
                   # Fat otool may include multiple slices; conservatively screen all min versions.
                   versions=deployment_versions(load)
                   if not versions or any(v>(14,0,0) for v in versions):raise ValueError('native deployment target absent/exceeds advertised macOS 14')
@@ -1075,7 +1117,7 @@ jobs:
           ca15c0e5640800677d16f91da3d9cfb9fc1eebce5924fc5c1922188cc6ce610a  JobBotLauncher.swift
           43d7f17bec9e78a3cf2c90f2b2c1c79840c05c3241c8c6cfda6a8e1295521633  RESEARCH.md
           0b4f7f70d39e83d4361d5e4fcbe50ce2d4f0cfcc6acc63bc6e1a8ce6f63ce593  archive_guard.py
-          e4203ecda5f665d6de3abc89e3e6b415036dc26e79f6785eadc1017da999aace  build_intel.py
+          d79585399f563c9990bef20dae24537cc44f6924bc7f40666e971ec561f4bfb9  build_intel.py
           a2a74dbf406bc8d9871ba8ea8db8c9b9cdeac26da5f9f4687d1a499f1aee6ee5  first_run_models.py
           a56069e7663354605b626217cfe7822cd8e0ae2f809d2f99db19222624441f39  golden-synthetic.json
           ef3bff93ce68e9572b3c9655eb643b0faef0aedb81ebcccbf45ba347b3ed86d6  guided-dashboard.patch
@@ -1083,7 +1125,7 @@ jobs:
           a81cba3b24902199f86c6f9b0ec15d11e25581ac5a81f0875287dfe17d50af2e  intel-lock.json
           877818db4b7a07aea120fd6111d092d2e31077ef7f13dad9da34ef2112a2e66b  launch_preview.py
           ce5cff69bd3c53a11f9a8a98394e293b77c8bf6fc2c2e534b9f89666232a0790  loopback-launch.patch
-          1d21624f5dbf6413531c35566b6450bf7be6ecfbff8fb66822b026242fce3682  macho_audit.py
+          0c9958e14369f5793d5383e8647ac398bf44a5dee65f2cf43a01e1bcad988298  macho_audit.py
           e926943e926972f248ebaf9fab542ac9762c4299d975a7caeb79e9aa036b87b6  native_crypto_smoke.py
           926b2198f1655b0678017171bfef272a2339868b5eea3fa5a7ee7b79d2e7f343  native_smoke_intel.py
           78ed8356e0ed5c6b4ca26a285f0be53aea6c19b97c700c2b748edd0aabb9aecc  profile_guard.py
