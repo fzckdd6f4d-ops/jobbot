@@ -1,0 +1,1095 @@
+name: JobBot Intel research validation only
+on:
+  push:
+    branches:
+      - ci/intel-mac-one-shot-20261223
+    paths:
+      - .github/workflows/intel-research-once.yml
+permissions:
+  contents: read
+concurrency:
+  group: jobbot-intel-mac-one-shot-20261223
+  cancel-in-progress: false
+jobs:
+  intel-research:
+    if: github.event_name == 'push' && github.event.repository.private == false && github.event.repository.visibility == 'public' && github.ref == 'refs/heads/ci/intel-mac-one-shot-20261223' && github.event.before == 'f68c02192bc3fd9f82643ba017cebfd7cb7d5934' && github.event.head_commit.message == 'Intel research CI once (reviewed source only)' && github.event.forced == false
+    runs-on: macos-15-intel
+    timeout-minutes: 15
+    steps:
+      - name: Materialize reviewed public research files and validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = x86_64
+          sw_vers
+          mkdir research && cd research
+          cat > JobBotLauncher.swift <<'END_REVIEWED_FILE_bbf31adb0c8d'
+          // Draft native supervisor. Not built/tested at authoring time.
+          import AppKit
+          final class Launcher: NSObject, NSApplicationDelegate {
+              var process: Process?
+              var window: NSWindow!
+              var label: NSTextField!
+              var quitting = false
+              func applicationDidFinishLaunching(_ n: Notification) {
+                  let frame = NSRect(x: 0, y: 0, width: 430, height: 160)
+                  window = NSWindow(contentRect: frame, styleMask: [.titled, .closable], backing: .buffered, defer: false)
+                  window.title = "JobBot Preview"
+                  window.center()
+                  label = NSTextField(wrappingLabelWithString: "Starting local JobBot. The browser opens only when its own local listener is bound.")
+                  label.frame = NSRect(x: 20, y: 65, width: 390, height: 70)
+                  window.contentView?.addSubview(label)
+                  let button = NSButton(title: "Quit JobBot", target: self, action: #selector(quit))
+                  button.frame = NSRect(x: 20, y: 20, width: 130, height: 32)
+                  window.contentView?.addSubview(button)
+                  window.makeKeyAndOrderFront(nil)
+                  NSApp.activate(ignoringOtherApps: true)
+                  start()
+              }
+              func start() {
+                  guard let root = Bundle.main.resourceURL else { label.stringValue = "Package resources are missing."; return }
+                  let p = Process()
+                  p.executableURL = root.appendingPathComponent("runtime/bin/python3")
+                  p.arguments = ["-I", "-B", root.appendingPathComponent("jobbot/server/launch_preview.py").path]
+                  // Minimal inherited environment. Optional owner-authenticated CLI integration
+                  // needs an explicit verified path/auth workflow, not arbitrary PATH or secrets.
+                  p.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
+                                   "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                                   "TMPDIR": NSTemporaryDirectory(),
+                                   "LANG": "en_US.UTF-8"]
+                  p.standardOutput = FileHandle.nullDevice
+                  p.standardError = FileHandle.nullDevice
+                  p.terminationHandler = { [weak self] finished in
+                      DispatchQueue.main.async {
+                          guard let self = self else { return }
+                          self.process = nil
+                          if self.quitting { NSApp.reply(toApplicationShouldTerminate: true) }
+                          else { self.label.stringValue = "JobBot stopped (code \(finished.terminationStatus)). Check local setup or port conflicts; quit and retry. No other server was opened." }
+                      }
+                  }
+                  do { try p.run(); process = p }
+                  catch { label.stringValue = "The bundled Python runtime could not start. Do not install Python manually; report this packaging error." }
+              }
+              @objc func quit() { NSApp.terminate(nil) }
+              func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+              func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+                  if let p = process, p.isRunning {
+                      quitting = true
+                      label.stringValue = "Closing the owned JobBot process safely..."
+                      p.terminate()
+                      DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+                          guard let self = self, self.quitting, let pending = self.process, pending.isRunning else { return }
+                          self.quitting = false
+                          self.label.stringValue = "JobBot is still closing. No forced kill was sent; wait and retry Quit."
+                          NSApp.reply(toApplicationShouldTerminate: false)
+                      }
+                      return .terminateLater
+                  }
+                  return .terminateNow
+              }
+          }
+          let app = NSApplication.shared
+          let delegate = Launcher()
+          app.delegate = delegate
+          app.setActivationPolicy(.regular)
+          app.run()
+          END_REVIEWED_FILE_bbf31adb0c8d
+          cat > RESEARCH.md <<'END_REVIEWED_FILE_2406f08f9423'
+          # Intel macOS research validation only
+          This temporary branch uses the exact already-public JobBot v0.7.0 source archive and locked public dependencies to run one ephemeral Intel native test. No artifact, release, signing key or user data is included. All golden data (key/nonce/passphrase/recovery/ciphertext and SQLite record) is a deliberately fictional known test vector, not a working account credential or real vault. No model download or employer requests are part of these tests. The app package is not distributed. Actual browser GUI, hardware/OS behavior, signed public delivery, antirollback and full integration remain to be verified. Public standard Intel runner only; no paid/private runner.
+          END_REVIEWED_FILE_2406f08f9423
+          cat > archive_guard.py <<'END_REVIEWED_FILE_6a2b55c90c2f'
+          """Synthetic archive policy for case-insensitive/normalization-insensitive target FS."""
+          import pathlib,posixpath,unicodedata
+          def path_key(name):
+              p=pathlib.PurePosixPath(name)
+              if not name or '\\' in name or p.is_absolute() or '..' in p.parts or not p.parts:
+                  raise ValueError('invalid archive path')
+              return '/'.join(unicodedata.normalize('NFD',x).casefold() for x in p.parts)
+          def zip_names_guard(entries,max_total):
+              names=set();total=0
+              for m in entries:
+                  k=path_key(m.filename)
+                  if k in names:raise ValueError('archive normalized collision')
+                  names.add(k);total+=m.file_size
+                  if total>max_total:raise ValueError('zip total cap')
+          def tar_guard(iterator,max_count=30000,max_total=1024*1024*1024,max_member=256*1024*1024):
+              names={};members=[];links=set();total=0
+              for m in iterator:
+                  k=path_key(m.name)
+                  if k in names:raise ValueError('archive normalized collision')
+                  names[k]=m;members.append(m)
+                  if len(members)>max_count:raise ValueError('archive count cap')
+                  if m.mode&0o7000:raise ValueError('special mode refused')
+                  if m.islnk() or not (m.isfile() or m.isdir() or m.issym()):raise ValueError('hardlink/special type refused')
+                  if m.isfile():
+                      total+=m.size
+                      if m.size>max_member or total>max_total:raise ValueError('archive byte cap')
+                  if m.issym():
+                      target=m.linkname
+                      if not target or '\\' in target or pathlib.PurePosixPath(target).is_absolute():raise ValueError('unsafe symlink target')
+                      normalized=posixpath.normpath(posixpath.join(posixpath.dirname(m.name),target))
+                      if normalized=='..' or normalized.startswith('../') or normalized.startswith('/'):raise ValueError('escaping symlink')
+                      links.add(k)
+              for k in names:
+                  parts=k.split('/')
+                  if any('/'.join(parts[:i]) in links for i in range(1,len(parts))):raise ValueError('link ancestor ordering hazard')
+              return members
+          def validate_extracted_links(root):
+              for p in root.rglob('*'):
+                  if p.is_symlink():
+                      target=p.resolve(strict=True)
+                      if not target.is_relative_to(root.resolve()):raise ValueError('escaped extracted link')
+          END_REVIEWED_FILE_6a2b55c90c2f
+          cat > build_intel.py <<'END_REVIEWED_FILE_c8ba3580f10c'
+          """DRAFT native build-and-test. No distribution, no secret access, no artifact upload."""
+          import argparse,hashlib,json,os,platform,plistlib,re,shutil,stat,subprocess,sys,tarfile,tempfile,urllib.request
+          from pathlib import Path
+          from urllib.parse import urlsplit,unquote
+          from zipfile import ZipFile
+          from archive_guard import zip_names_guard,tar_guard,validate_extracted_links
+          ROOT=Path(__file__).resolve().parent
+          LOCK=json.loads((ROOT/'intel-lock.json').read_text())
+          HOSTS={'github.com','api.github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','files.pythonhosted.org','pypi.org','api.osv.dev'}
+          def trusted(url):
+              p=urlsplit(url)
+              return p.scheme=='https' and p.hostname in HOSTS and p.port in (None,443) and not p.username and not p.password
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  if not trusted(newurl):raise ValueError('untrusted redirect')
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),Redirect())
+          def digest(p):return hashlib.sha256(p.read_bytes()).hexdigest()
+          def download(url,expected,dest,limit):
+              if not trusted(url) or not re.fullmatch('[0-9a-f]{64}',expected):raise ValueError('untrusted input pin')
+              count=0;h=hashlib.sha256()
+              with opener.open(url,timeout=40) as r,dest.open('xb') as f:
+                  if not trusted(r.url):raise ValueError('untrusted final host')
+                  while b:=r.read(1024*1024):
+                      count+=len(b)
+                      if count>limit:raise ValueError('asset too large')
+                      h.update(b);f.write(b)
+              if h.hexdigest()!=expected:raise ValueError('asset digest mismatch')
+          def check_repo(repo):
+              if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+',repo):raise ValueError('invalid repo')
+              req=urllib.request.Request('https://api.github.com/repos/'+repo,headers={'Accept':'application/vnd.github+json','User-Agent':'JobBot-validation-draft'})
+              with opener.open(req,timeout=20) as r:
+                  d=json.load(r)
+              if d.get('private') is not False or d.get('visibility')!='public':raise ValueError('public/free runner scope not verified')
+          def read_public_json(url,body=None):
+              if not trusted(url):raise ValueError('untrusted metadata endpoint')
+              r=urllib.request.Request(url,data=json.dumps(body).encode() if body is not None else None,headers={'User-Agent':'JobBot research validation','Content-Type':'application/json'})
+              with opener.open(r,timeout=20) as f:
+                  raw=f.read(4*1024*1024+1)
+              if len(raw)>4*1024*1024:raise ValueError('oversize metadata')
+              return json.loads(raw)
+          def public_metadata_gate():
+              # Exact upstream source association and current advisory query, not a
+              # reproducible binary/source link or signed wheel attestation.
+              pro=LOCK['source_provenance']
+              tag=read_public_json(f"https://api.github.com/repos/{pro['repo']}/git/ref/tags/{pro['tag']}")
+              if tag.get('object',{}).get('sha')!=pro['commit'] or tag.get('object',{}).get('type')!='commit':raise ValueError('upstream source tag moved')
+              commit=read_public_json(f"https://api.github.com/repos/{pro['repo']}/git/commits/{pro['commit']}")
+              if commit.get('sha')!=pro['commit']:raise ValueError('source commit mismatch')
+              print('Upstream source tag pinned; commit signature verified:',commit.get('verification',{}).get('verified'),'wheel provenance unresolved, research only')
+              for pin in LOCK['wheels']:
+                  meta=read_public_json(f"https://pypi.org/pypi/{pin['name']}/{pin['version']}/json")
+                  if meta.get('info',{}).get('version')!=pin['version']:raise ValueError('package version mismatch')
+                  records=[x for x in meta.get('urls',[]) if x.get('url')==pin['url'] and x.get('digests',{}).get('sha256')==pin['sha256'] and x.get('yanked') is False]
+                  if len(records)!=1:raise ValueError('wheel registry pin/yank mismatch')
+                  if any(not x.get('withdrawn') for x in meta.get('vulnerabilities',[])):raise ValueError('PyPI advisory gate HOLD')
+                  if pin['name']=='pycryptodome':
+                      sd=[x for x in meta.get('urls',[]) if x.get('packagetype')=='sdist' and x.get('digests',{}).get('sha256')==pro['pypi_sdist_sha256'] and x.get('yanked') is False]
+                      urls=meta.get('info',{}).get('project_urls',{})
+                      if len(sd)!=1 or not any(pro['repo'].lower() in str(v).lower() for v in urls.values()):raise ValueError('official source association mismatch')
+                  adv=read_public_json('https://api.osv.dev/v1/query',{'package':{'name':pin['name'],'ecosystem':'PyPI'},'version':pin['version']})
+                  if any(not v.get('withdrawn') for v in adv.get('vulns',[])):raise ValueError('OSV advisory gate HOLD')
+                  if not isinstance(adv,dict):raise ValueError('invalid advisory response')
+              print('Exact official PyPI metadata pins and current advisory query pass; not security clearance')
+          def run(args,**kw):subprocess.run([str(x) for x in args],check=True,**kw)
+          def main():
+              parser=argparse.ArgumentParser();parser.add_argument('--arch',choices=('arm64','x86_64'),required=True);parser.add_argument('--repo',required=True);a=parser.parse_args()
+              if sys.version_info<(3,12):raise SystemExit('Build Python >=3.12 required (safe tar extraction); no fallback')
+              if platform.system()!='Darwin' or platform.machine()!=a.arch:raise SystemExit('Native matching architecture required')
+              if a.arch!='x86_64' or LOCK['status']!='INTEL_RESEARCH_CI_ONLY' or LOCK['backend']!='pycryptodome-explicit-intel-only':raise SystemExit('Explicit Intel research build only; no fallback')
+              spec=LOCK
+              if os.environ.get('GITHUB_EVENT_NAME')!='push' or os.environ.get('GITHUB_REPOSITORY')!=a.repo or os.environ.get('GITHUB_REF')!='refs/heads/ci/intel-mac-one-shot-20261223':
+                  raise SystemExit('Exact one-time research branch context required')
+              event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
+              if event.get('deleted') is not False or event.get('forced') is not False or event.get('before')!='f68c02192bc3fd9f82643ba017cebfd7cb7d5934' or event.get('after')!=os.environ.get('GITHUB_SHA') or event.get('head_commit',{}).get('message')!='Intel research CI once (reviewed source only)':
+                  raise SystemExit('Only the initial one-time branch creation trigger is eligible')
+              check_repo(a.repo)
+              public_metadata_gate()
+              print('Native runner:',platform.mac_ver()[0],platform.machine(),'deployment target 14.0; not a Sonoma tester proof')
+              with tempfile.TemporaryDirectory(prefix='jobbot-mac-review-') as td:
+                  w=Path(td);app=w/'JobBot Preview Ω.app';cont=app/'Contents';res=cont/'Resources';exe=cont/'MacOS';res.mkdir(parents=True);exe.mkdir()
+                  release=LOCK['source']; z=w/'source.zip'
+                  download(f"https://github.com/{a.repo}/releases/download/{release['version']}/{release['asset']}",release['sha256'],z,2*1024*1024)
+                  with ZipFile(z) as f:
+                      entries=f.infolist()
+                      if len(entries)!=39 or len({x.filename for x in entries})!=39 or sum(x.file_size for x in entries)>16*1024*1024:raise ValueError('source ZIP identity')
+                      zip_names_guard(entries,16*1024*1024)
+                      for x in entries:
+                          bits=(x.external_attr>>16)&0o170000
+                          path=Path(x.filename)
+                          if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0]!='jobbot' or chr(92) in x.filename or bits not in (0,stat.S_IFREG,stat.S_IFDIR):raise ValueError('unsafe zip path')
+                      if f.testzip() is not None:raise ValueError('source CRC failed')
+                      f.extractall(res)
+                  job=res/'jobbot'
+                  original=job/'server/jobbot.py'
+                  if digest(original)!='0b01bf30eec41172b8982f70829904d340c8583ba830b8b24988ea2e93989025':raise ValueError('base source mismatch')
+                  run(['/usr/bin/patch','-F','0','-p1','-i',ROOT/'loopback-launch.patch'],cwd=job)
+                  if digest(original)!='0245c5d1c95e64f2e9908caa6dee9a38d31081d687c2040ad1db134b41d41018':raise ValueError('launcher patched source mismatch')
+                  if digest(job/'server/dashboard.html')!='f464b7365c7b14bbcdbc258177e6c687ebcfd5272ceee45518de9910add1a7fb' or digest(job/'server/vault.py')!='4d2174cde79e68bc100dcc47c71c7eb1a0cb84f3d47fc839dd51f5ac0daeae7e':raise ValueError('public baseline mismatch')
+                  for patch in ('guided-server.patch','guided-dashboard.patch','vault-intel.patch'):
+                      run(['/usr/bin/patch','-F','0','-p1','-i',ROOT/patch],cwd=job)
+                  if digest(original)!='fa18194ddbd29701af771f911261a92138fc142cbf96ba5037faf3a9ac109e77' or digest(job/'server/dashboard.html')!='bb04611a7fbe190e62414d222f4ddd1ae02c7512753c221d2dcc4a780a6286e6' or digest(job/'server/vault.py')!='012ca99d380a5b5b8635fba52391bfb36259cc5d49a1d1448da751ecf9318d1e':raise ValueError('combined source mismatch')
+                  for name,sha in [('vault_crypto_candidate.py','3392937019c8d1e68bd8a9400d20f70e33c316df71046a3253915cd41e59f002'),('first_run_models.py','a2a74dbf406bc8d9871ba8ea8db8c9b9cdeac26da5f9f4687d1a499f1aee6ee5')]:
+                      if digest(ROOT/name)!=sha:raise ValueError('addition hash mismatch')
+                      shutil.copyfile(ROOT/name,job/'server'/name)
+                  shutil.copyfile(ROOT/'launch_preview.py',job/'server/launch_preview.py')
+                  shutil.copyfile(ROOT/'profile_guard.py',job/'server/profile_guard.py')
+                  rt=w/'runtime.tar.gz';download(spec['runtime']['url'],spec['runtime']['sha256'],rt,64*1024*1024)
+                  unpack=w/'rt';unpack.mkdir()
+                  with tarfile.open(rt) as f:
+                      members=tar_guard(f)
+                      f.extractall(unpack,members=members,filter='data')
+                  validate_extracted_links(unpack)
+                  runtime=res/'runtime';shutil.move(str(unpack/'python'),runtime)
+                  py=runtime/'bin/python3'
+                  if not py.resolve().is_relative_to(runtime.resolve()) or not py.is_file():raise ValueError('runtime interpreter missing/escaped')
+                  run(['/usr/bin/file',py.resolve()])
+                  arch=subprocess.check_output(['/usr/bin/lipo','-archs',str(py.resolve())],text=True).strip().split()
+                  if a.arch not in arch:raise ValueError('embedded architecture mismatch')
+                  out=subprocess.check_output([str(py),'-I','-B','-c','import platform;print(platform.python_version(),platform.machine())'],text=True).strip()
+                  if out!=LOCK['python']+' '+a.arch:raise ValueError('runtime version/arch mismatch')
+                  wheelhouse=w/'wheelhouse';wheelhouse.mkdir()
+                  wheelpins=spec['wheels']
+                  if {x['name'] for x in wheelpins}!={'pycryptodome','pypdf'} or len(wheelpins)!=2:raise ValueError('explicit Intel dependency closure mismatch')
+                  req=w/'requirements.lock'
+                  req.write_text(''.join(f"{x['name']}=={x['version']} --hash=sha256:{x['sha256']}\n" for x in wheelpins))
+                  for x in wheelpins:
+                      name=unquote(urlsplit(x['url']).path.rsplit('/',1)[-1])
+                      if not name.endswith('.whl') or '/' in name:raise ValueError('invalid wheel filename')
+                      download(x['url'],x['sha256'],wheelhouse/name,64*1024*1024)
+                  run([py,'-I','-B','-m','pip','--isolated','--disable-pip-version-check','install','--no-index','--no-cache-dir','--no-compile','--no-deps','--only-binary',':all:','--require-hashes','--find-links',wheelhouse,'-r',req])
+                  run([py,'-I','-B','-m','pip','--isolated','--disable-pip-version-check','check'])
+                  # Copy exact metadata and discovered license notices, then review completeness manually.
+                  notices=res/'licenses';notices.mkdir()
+                  shutil.copyfile(ROOT/'intel-lock.json',notices/'intel-lock.json')
+                  shutil.copyfile(req,notices/'requirements.lock')
+                  candidates=[p for p in runtime.rglob('*') if p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(runtime.resolve()) and (p.name.lower().startswith(('license','copying','notice')) or 'licenses' in [q.lower() for q in p.parts])]
+                  if not candidates:raise ValueError('license discovery empty; review required')
+                  for p in candidates:
+                      q=notices/'runtime'/p.relative_to(runtime);q.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,q)
+                  shutil.copyfile(job/'LICENSE',notices/'JobBot-LICENSE')
+                  for package in wheelpins:
+                      prefix=package['name'].replace('-','_').lower()
+                      matches=[p for p in candidates if any(part.lower().startswith(prefix+'-') and part.endswith('.dist-info') for part in p.parts)]
+                      if not matches:raise ValueError('wheel license notice not discovered: '+prefix)
+                  plist={'CFBundleName':'JobBot Preview','CFBundleIdentifier':'dev.edmonds.jobbot.preview','CFBundleExecutable':'JobBot','CFBundlePackageType':'APPL','CFBundleShortVersionString':'0.7.0','CFBundleVersion':'1','LSMinimumSystemVersion':'14.0'}
+                  (cont/'Info.plist').write_bytes(plistlib.dumps(plist))
+                  target=a.arch+'-apple-macosx14.0'
+                  run(['/usr/bin/xcrun','swiftc','-target',target,'-framework','AppKit',ROOT/'JobBotLauncher.swift','-o',exe/'JobBot'])
+                  run(['/usr/bin/file',exe/'JobBot'])
+                  from macho_audit import audit
+                  audit(app,a.arch)
+                  if digest(ROOT/'golden-synthetic.json')!=LOCK['golden_fixture_sha256']:raise ValueError('golden reference fixture mismatch')
+                  run([py,'-I','-B',ROOT/'native_crypto_smoke.py',app,ROOT/'golden-synthetic.json'])
+                  run([sys.executable,'-B',ROOT/'native_smoke_intel.py',app,a.arch])
+                  print('PASS native ephemeral package smoke; not signed/notarized, GUI/user acceptance and release remain HOLD')
+                  # No copy outside temporary directory and no artifact upload. Native runner cleanup removes test candidate.
+          if __name__=='__main__':main()
+          END_REVIEWED_FILE_c8ba3580f10c
+          cat > first_run_models.py <<'END_REVIEWED_FILE_06b5531d0574'
+          """Guided setup: metadata-only loopback discovery, no pull, inference or document inputs."""
+          import io,json,re,time
+          from urllib.request import Request
+          from local_ai import DEFAULT_URL,cloud_model,verified_local_models,ollama_open
+          NAME=re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,95}(?::[A-Za-z0-9._-]{1,40})?$")
+          DIGEST=re.compile(r"^(?:sha256:)?[a-f0-9]{64}$")
+          LIMIT=1024*1024
+          def valid_choice(name,digest):
+              return isinstance(name,str) and isinstance(digest,str) and bool(NAME.fullmatch(name) and DIGEST.fullmatch(digest)) and not cloud_model(name)
+          def status(config_url,opener=ollama_open,clock=time.monotonic):
+              if not isinstance(config_url,str) or config_url.rstrip('/')!=DEFAULT_URL:
+                  return {"status":"custom","models":[]}
+              deadline=clock()+8
+              def bounded(req,timeout=5):
+                  remain=deadline-clock()
+                  if remain<=0:raise TimeoutError("metadata budget")
+                  with opener(req,timeout=min(timeout,remain,2)) as response:
+                      raw=response.read(LIMIT+1)
+                  if len(raw)>LIMIT:raise ValueError("metadata too large")
+                  return io.BytesIO(raw)
+              try:
+                  with bounded(DEFAULT_URL+'/api/version') as r:ver=json.load(r)
+                  if not isinstance(ver,dict) or not isinstance(ver.get('version'),str) or not ver['version']:raise ValueError()
+              except Exception:return {"status":"unreachable","models":[]}
+              try:
+                  with bounded(DEFAULT_URL+'/api/tags') as r:tags=json.load(r)
+                  if not isinstance(tags,dict) or not isinstance(tags.get('models'),list):raise ValueError()
+              except Exception:return {"status":"unverified","models":[]}
+              all_tags=tags['models']
+              # Limit expensive metadata calls. Never label arbitrary/remote/invalid tags installed locally.
+              candidates=[t for t in all_tags if isinstance(t,dict) and valid_choice(t.get('name'),t.get('digest'))]
+              capped=len(candidates)>12
+              # A duplicate name/digest conflict is not a safe selectable model.
+              names={}
+              for t in candidates:names[t['name']]=names.get(t['name'],0)+1
+              candidates=[t for t in candidates if names[t['name']]==1][:12]
+              def captured_tags(req,timeout=5):
+                  url=req.full_url if isinstance(req,Request) else req
+                  if url==DEFAULT_URL+'/api/tags':return io.BytesIO(json.dumps({'models':candidates}).encode())
+                  return bounded(req,timeout)
+              verified=verified_local_models(DEFAULT_URL,opener=captured_tags)
+              models=[{"name":t["name"],"digest":t["digest"],"size_gb":round(t["size"]/1e9,1)} for t in verified]
+              return {"status":"ready" if models else ("empty" if not all_tags else "unverified"),"models":models,"limited":capped}
+          def confirmed_choice(config_url,body,opener=ollama_open):
+              if not isinstance(body,dict) or set(body)!={'model','digest'} or not valid_choice(body.get('model'),body.get('digest')):return False
+              result=status(config_url,opener=opener)
+              return result['status']=='ready' and any(x['name']==body['model'] and x['digest']==body['digest'] for x in result['models'])
+          END_REVIEWED_FILE_06b5531d0574
+          cat > golden-synthetic.json <<'END_REVIEWED_FILE_fd03049b4c49'
+          {
+            "blob_b64": "Sk9CQk9ULUVOQzEKAAECAwQFBgcICQoLIWu1b6yKrHrhYfzl3p4WTfWz5ECfCX8TVgucl8f4Bur/fT4z07em9OfXxg==",
+            "db_b64": "Sk9CQk9ULUVOQzEK+5wHDcCVnNKcOF/QdVm64bGlsabIyzblgbVcgQkN++/iV4/wC3+Ct4Z3ILpA89Qkx8CVVWZX8XtmvVG13rvXsXm6m44+ZYsKRQDPy7HwrK4UwhIf3/jjZp8iIVW3UEqavV0NhdmsMtiVqhw1dPZIL7uncIm1FXi3ahUP8Ig02QTnVGc1ixOUXWK61qhEAnjQOGx8H47pJXJBq1houEGkKHhh4fMrWxdxh8c6AnVTilbZBJUYCzbEO9F9jWVhfSupFImeS36rm8p+P0eQmVrtIICttj38/eVQL6rUfxeFoljbVXnfXNtC/dK/Qtupw66jCu7B+DfHZzjIYeHZ9ekfP9CpGrl5kA81SnkPakSg9ojEenAAgUw02Qw7Kb5h4chw1KvHb7zfeoSeakf9lMZCkKLJ+oPdfOWAot4wy21VSBtrCbXc/GixGp3whJ38LsLOpnugal/IVdUhkbnASuVnryC5b+clmzIIJH1VX/KLWsRvVWEWo+8s7eEHB0+uNgeB73x1CrB0nOfjlf0u0yjHOClYabR0u2EGso291wvoCG5PgD2AvjcQs97wp+DfUMk/OD6Ud25Cw3MVwl8gUEVWEmXyv3cIWqOE/EeajBYqpVXPXt9PZlVXo25a4WKvff4Mrjf/Vdc9EjbZNVgU1H2AX+Dnvk71NZPhE3inD3TihEByVyTAwCYk0lugm6Gy56JSzKluwqh8sXAb9Lva8+nnw/V+ZG48AB6vRBv5gjq70yxCxUev+UfBre7mFo6fVFMSlPeOuXBVRYmyVJEVjGrNf4seUbSQYuwIfd3rIwF5SLgZ+U3giwZoSoItii0hpnkqvRan4lOO8vob6NgL++aLiQSteNhDELmajMDjrx/ZpPuOhWrtBum7f/aiHJrF0o+TeS2iVxao/h3E+QlBsAvOr7EdqRhMi1jbCkzNuDyqbkItKoDl0/lUTW1N83NPvkpSesnVRShQJI4i/qb/hFBWZjqCSmTFHQlrqFjPaBb2Ws921z4qYpz/o9ONDn0CXwpeF4v/1miTOu/wI3j/bYMDVFGTCVPO2ucfIO76gEkt1U0P+rkEcx2t1anO8UfklSGBVt7HtQhue+IYf72v03QyYtmPlhIW3zOr7OVKDrnCnAh8HJoRN3jL8pNCEGLhtYG4keRBCHdGfR8WTau9sTVHKZEEJU2tETmJJzMmb3HYYJfDBc0Hu0v7C6ncHjmvRl1yaE7hwS6lK50jvMcMgg9Jeuxz2cCNOPhcXV+9P+1yTP0R0cZ9KdLLZ8CezrBAz+/MnfUqS61vHc7wEIBir25w6nmDjsogNZ/avxR0kuq4udrQtv2jaAUNtwHYJvDaiN6TR5SQ9fyyByQTlL6B0Zj1q86k8Z5mo8uFpnBu6/CRuosQ/XD2IzTRnu+tqFpoTfJ6SA1N5Fgn286YOEfAFXPFuBQNnCkVOcqfZ3lJbKVDXqK+ocGyiV+HXcfhVfDpjOseb2Z0YiAhyJqDvNHJ2qib+kFQpI0TVBdrVdKNStY0FSNbw7KDIhUVy0KZrQ2vc/NJS1rFTmB0qs1KHOZwueM1kc2VTaJ75W17We3PFxPJIgUm+IRNu0iKC/pc6728edCWlZq960j+hF0M+9eZ80gZDBIgcJ3pZwwTM2AliycuQdiajBZ4YATGzxmhPMNdjIsgeNhgRSJZgwLCc+QltEgACpKD49Az7rrP2ADKQDCvjti6ZFPGhsBGta7ayJa71uDvvzhEBykt7U7iNEtdAObukDQ2Eiaq6aRGMFpszkmH5h7yC5mpDIuGl4bgAePec806F7iyumPChLyz56sBthYuyEgF8xZQgKQkkQl7PmVRhcDY88QDbuVeGB/XRT4tS/29RUXcAVOtxpUUXL12AnJC+QeDKYDrbffA8Ey+57fw4CmoikgejjNh2HNzvvEo/G3dPxZKoHf/S5yketsoD2QY57rijDjZwbtaExrLRnAnesZNhZPUFANKaIEm8poe+hBiJWNrklKFlQi8JnHm6+PjOB6npLsYEvClKQQw0koFmzxSOrWkmj+fvGsPM1/ack7lmZnBgqKo7m/Pbp7NP2mQ+fB69k4WreU3tp3rjxyGKQOYkCyEWh5+UdWMF9Ep6jUDDEnQ4hcv8dOKqhnM1cBbh4yPpxUcau7GKbsOmOG7JKGmJjo9ssM88+YZBjGZzy97KV2uDFFWXP2tMctLLg9H2QVUNch4hZXPEeZPdIEz9H2Y4/puKJvXnnXVYyXN1pW3cLDUlSMjIA492QmodQUFUDpHEiIh9Rw8QCQcCpPr5wApBTT1Y8cBvZWBkJIyFwVg2YjG7awP+tbziPfifZbZvqLNCqUHH8LCZJymxdvwKzWAhLtxMzre8gR/HljpdP6Pdhp+ppwM+l2B5zOaQmzFdy9zzSFaXR+Aiwj0cNr3M9G27KcIzEtS64U4qHpDqJBzFQw37LJrapRdYfl7+Na/rO0VZFkmBEAGMPPGKQtajvmBApaIp4cWdWyKyVAQ/32NreGz9Woc8TyyQG7pitD4j8O18zJZN8jHMW9ndA9my33ZrhZTpCvkxHEUDx7eQq5FUmlLPJehf4O6dvj1GVG08vn6Epdq6NxNmvSGMslmz5XWwhTIVgGDiNwRnEXm0/U+jQL4cxjDpJo8+3Us+g6KhCdfKicL/pz1cIsr1ZnFaqUZZSF3skdsXD9DOHjI/gfq1Kf8ew9qJcCDdQYE2pfmPyUU9mUHaX91u/+LHRSDLvDSJLYvqqXcAh661Y9yz3Ce+edCv16KV/SsolP9tl9KvfRYH5rb4yq2WzTUNd3MFNmPW7JqJCcFmwP+yagPGJOEePi70xe2VUDQTM/awtB7Knaxatg4gOqLTLiiLUz37MWKFTZkyrckLD0PAH4xVy4Z3bBZTwBXk+jzDMR4wshMQz1gq3ZMfJ4A7IHo50QmsPpZoGam7ajPrUuGVUN10qkgrbmAK8BDsf+i5q1FkzmYG1GN+G27dfLog4Aunr30iX7ZOIII76nGOXyhZbv6F09YW3iUnlq1BjkwXvQh6YVQJ74k4b5DjtzUFMU67g2niF4f1DkI0LLU6aMXAASn68BO071LYYt+YUEvzUkNxYS2kDoLRdycQGCGVX+eQL4TK2svWq4Vc8yhLzI62c+dMhSqdc6LcVWRtMIH0BMoGDuA1GHxVhF/I069Dv7jKtd/HZfLuo0X66/8Mgnd9pMqIcOPFAi+UT5iEv7AxtA8llyQCs6rHIQ3feVfuLHOf3hjCbWB5Ipggzhvm3Y95+oJfzbf89Bu8Fw23xghNx80+asRuYSvYJ3blXTyRmpx/BdRWTOWoqmMX+/GgHYSCwkCJOau4gZmi8e+JwxJakBpV9Iid8QUe86IhsAnhX9SYHd/FQFf0pQuYhclsA0HbWc3y2IwxsQv2/EbiqRR/qVklhKuewGOsgCmpGFTK4oaUmHDHPNA00sx2ZSS1fMGCcQqoV0neyie7dKUzWD7Z5MlLb5xw28jSr7Fdllwyph+pTh5KnnOn4AihrDm/x1zynmdre+GK72XIwTC/k9ZMqMojKuiQtmOxjQMCPanbibf0NHOa7uufAkS3JYRjcxCYS7st0wZ+62DtYi2UfqyWDeyqb3ijEb4HMqs2q28dm0FWxp61za7C/0bCzcvuex/kyQYyd4l9T8Ug/KAsS6nPurOcZXNKWrQHavd6wvPSWuN/qOc3c84BRM6+BEX8o3ieHfI7l06QNtD9CteZFHXDXhrpsUF+ujulLokkV+0bmKPdUGD/P2lQc1Nz1bAUlAroqaP4uOrLREWwyGEocuLPmW/B8v7yIOrawHuNtQrRRpogr7wp9D4w/Kv28Y+S71tCAuxVFPRmq3jhpjXUs8fi/QgSrAKr0VIhBiPFvKa3Q/r3xISY+8w6iyKhdyrRwzu7NmCeL3RAF81CLEVfcwuo5NfggrEQgAwREHEqhL7K7kVgt0uGl3TSnLQE1JjPdnF+YsxJq/sptmXQH0ZWeF9/LGRNmHVEqU/YVmh3Zx0HTz7t9mIfS9JeRKSEX7mExHxCYtgAwN5/2rfhPIhrEaOQJSGOWfMczxTraRB95kXkAG8gqBfjElkdeUtxkJ0a7sYjkz+FsWDAZyDJtEKCA+grmbLmqxzs+YfcNA5Odep5kPeDzIhnaPOaTyNRd1d676oxVm+J4XTBBtU4AfesN7Hmbb0PFNEmWGW6+CUVI3/tosE5HejyCTmDpTU1bpbTc/UiF5EOMX8jsZylibuUmP+BiksXDrVQsNEUWa/qkbWN0ZarLcy5CAD17AN/fZf6/Sx3FPAwMv3E1LWc6i/hcOgQ15Hyh55Dl0BEd6GTSSWNRPHUdLDksoV5bSoTlXns+/7l5dcQysvXxhVyNGylYAC/ZydC2431U30rwUN/8gCcjiGC926aWiy7R8PW79Upc2gdgVss/7V5KhGqeStOXJjXl9Gw+mV5+2TEKoW9hqY6JZGkSBpWtNT8OCt9VyOVvmzx55yrMBYenLBUT/JizZEquc1IE7PC0z7C/ApZ6uf/JTOq1waDN6nAMOuL7EB6pvP3y6qf3a74DhDtYpw0w4OPhN7IUDGV9l3w1CCh9ctCXZTTTUXkigVJkRh+/XwLrfNpx7y4iPQm2RH09guHBYT68lJ0xvPr8bfN98u4Vkft61BSgTO9Y9mtDG6ZS873cfVQd+fufQy43aAUWWBbcWy/t48bnLJxuh/62w3IkQ5qKImZhKN7o5mB53zbhbn5QuFnR/zEjJHn2wZ5qrBVOmlNI4EVCznJH9NvJqYbTwhQhgJ7HV6mTV/JX4rVnJVro1LH+yJXlVvygzK629SM28x61OCUm1J8j8QULqNux2uyI70cV/lfqC1LYwwGd5PhTYLWo/UNwGTdDLwJCs6Srai3DysY37RJy96kdHWGlERLH0CDtnXgftbQ/9G4TKQ4uJLaNVfHizu4/2vcKR2aMaCOfYso2s9LJU/tJlyG5D7w2BlVf2A66cJe2ZVLVAEX9DW0s/wZ7+iVr9AfzBwGm0MVirlpIlpIH0Su0DrHslIophdlhwf60inz92fwaOXQ+tiLZOngvBoyFATRihhQhdqv65ePR2dWOVLPHNHL9YtmfRyK1M5lbPRsHQR6N5Jk80o7qxd6fNYB7apabu7ky6Hp+TTAnVTWaVG2a6EsyFHtdlagYaKYCUsRMXfQSJcJsWLvmdVF2z+ROvLwpfunawsrwh9T7XumfyerR9Ss6ZzbacDb75it5HX+FMzQwSwwIAs1x/81UyK71cjIcoAPIMi0KtVVN3+tWDv4E49ZClWkgjLW4A/tUq5ZhD+a0/x3g1hr4StsSW+orwKuaeV/FK1xo2wc2bqi9yKkqv+Jlwh7RFVq2cfnwa4UMiIDOwsGGjHvSyFaYRsfzZ7bRbS3jhNT8uqn1Fa6hEr0uqbr2HLPEGDhcNjx8ERqIPFfPx6Sg3XaikbfCjgJ9J1bcZU7E6iSuIMhfDFzsaG0EW+HxyFU7XKfRxuNHRyV7WMDtBtzpvtoUjD0mQPljmQ+KbesrGbR0RBFTjHk+2rljYWttPnCnmzhb3OwMcfcO0wZ7VDZg4oGWJXwcbgvwJzJMI5lzI9nVDIIOlqxn8L97xmTNme1Ice4RsLyPCxiSXyty+E6C/px5KEJwaHBj3DdMlNvBXP1oZXl4gcCuwMUX94FvtH+GzP8rik73Jmje7xjmEaIp4NSeAFAQybVT21+Tn1VVOR/9INyER4miIoEIax6AoJN+zmQTumS3QSR75pzpU9XVLkvQxBtSvB90FFLVL+0Ii3cjoBXHspUn4J+HqLIMz2xLaebYFOQOGh7vK6eszISFIpKRxJitMCBSU8TuyIeP8WtooQcsHyOQy8tH9tBksJz6kx9Yi64d6LbZJWyK+kzcLa2lswFB6/oHMBOeSv3zDPeuI1lhPgxsxMkAlTRmtxEGGM4LQ/tbb8bOXmeyPrPsCbAa/UV6QhyVfP1YiakgEF0qUe6zCho3MOkv7aNitepdwhqMPB6iTKyT4unPD8j6PN3o39iyUCgIOnDviLVCI0YnmnrorjFMgt2xzb+drUnplcyh/5YrSLnlywQlsmP+SjdnAwOy8QjbNcY88WEGVfNySGqsJEgFoVNevkFelWpwdkqW9GCSze5om0UBYpn9PqHLuA+yhah/ti1cFFZpHy82x7qK2n1z3K8/2B3GfS8hbL2fXj4ce1h2otrnuLSYlReHx/9xKebnz7qlY8LSZ1UrFvm4qDvySTpvUa0dOGxrvyiyrgzFq67MDbNde0WtJy/0IwVPaYJoNLzx51NIr5hQkoimsOIYaQcJy/PgVobrPmgVP8ET0NladodJOgv1gqASOKosekqliKQGVQa923IqSMkpgzAqMPa/WlXoQtUinYdaCUPx6sUSULiZEqkhEsn0vOncbWoE2gjbKQkJdFNOE/memtfI12V0wKeX6Z3jfXDsVyXnUxxwLlHmAV09srF5v7wFyRb8F9vwQCXUHqPIf4oJHOed0RSqFywMgJ+N5qdkryssNg5G+QeBu48mC2TwnJNZ1PG9KLJ/vuSdhQg4HhyIjsYJL5elooanlmG+8a6XnoduaNYFoMa/4HIRnn8Y7q8LMDnPmrsoMkr2KYhu2jOBGweIR++9GprUBoOKjizml8U6sh3QTGilIeBllIKIKvJUnhprDCkJ06grJK3A9qLsg55jJn48ALsUs85PV+pdTV3qfOSk2dHoxeVF9a7DSk69scSPL1cUVwWHAqoal/Pmd22Itkw0fpnTRM4nPpwovSRAEE4Jo+yr1imXuZa/hlZosop91BzujVQ96dk3xWHBbu1+FmiNFOyYSSrOCUAMsA+gIRQ1MgifhJLpLObmI6OW9YKghGU6dG4bk0/2ItQrYb57MySjsEAVvxjkm84Uk5DIggRj+HtzDGZxmxCxLXarDHkrJvF9v+QtPpKQ4w2Vg+SRD5qBFzPSZcaNKLiijamCzCePOUM9XBta5uLV01NVweHx+vSFVrTvbZVhKwo+Yq5bYbeEbXmbqX6phWLw04kroWGAxio81FiqMcqCfUbTt3mAqEZ32rDDG+xS1tvzitMSPcuSdkC2K0wIkFv1W+9ctsGeJeoFPnupYxBd/Q43tQKgikNwkekK6XPlFONZ+Afs+fVpHUGcwER0mMzAVcDVCWDQk/8aAm+2mQ0suktKVYZjLjhdRbSRMgCA50v5MBHBqQQMIoMhdPQoeEMHUiAuZofscdBfMtev8krovvzm9CEA+qoPelNUlwqzLYfmYy+MfBTuB/Ikvwehu5T2pIjGXkqA4E/Dlhrhhc9TgWbJVrvOcylPIc2hy41mJH80xgaEP8vI+boyHlKi4/nhJh3dP0x/IBXa33GEfaMsLFxvM5KLwObBsGn562YUT8YjYOeo5qdO472c5kAfulSLcugfKblToRItyF4Bou6dTehhuIvkQifwBmxcQr7XJ9/Dwd2/N4ha0fpf6wu2j9AWJwYX2szx4KnaBC4V0sSytTIE5dZg4Z3srSQih5YJsTE9Y9r5XG+9gX27rSV2ZqVAMHVZqxJAsac9xzSg/v87tr9H+Ed2H1A+vUyv2doCecaaBxACpHnVpp6ajd+2EvR4fX+PZBg1rDQFDHbbtz44KdoaYoDbWlUacQdiywxXu8bRxKhxzBcpBTFzs+atXiYxccyYQoQuqYtkgur58Rd2M/PdzCOVPEdOwGsTujIhzYIzDN4o26F03GwzVX+VKi4ZAIdEfvO/A0oj+8kOa4GzwGL+n6ryTGEdvThvhBYQAOBzAYmfuZT8Eux1FOTVGkRZZa5Tn4XMhZeiAcsH5W/OEnKVfX0TF1O2gH0hz22qrmRoP/1T8rCRiGTMnpLtgZJjC0nOIvFgrqmi9k74TIJBJIEkBlfHeZc2pRo62EYsvHSLxPNt5+bYEZB/6qOjvkm9i5IFT3TEK8hczPhWAwmtGQGyRJzdY8lIN5y/Q98O0LNJKKFSyOjIUzQZGQs6CQBCtT0ZrGPKZKjUD+7b+Z3Mr81ctycOK5vlCuIptG0Y6ZgIBr+Rf7IztoD9o4xd7qpFYApXbvtS/IupOh5KHYEbZjhUBH8z+cUStNj3acqu+WKcqidzSE0yV3gkqD7g6NkijMsB7hYUX9/FcnWvWApIhSGNRAsK5dPBAxxrCCn03wDJBRePaPLvq3ztEdor6YpoQhmo5JeVqcRD0xGUbyYIdj8fZEU8Ofq7hSrY/R4SpiYCTIAWhiDq9gR+APvI/fl4VukS/8n3HDXFrD5B5uVsXOTDkE/QNr30/ot0ECv1C70NCezRyceoXc94Ranw9ccZ/FKBcan0XKSoueFDaycH37qkngxNBcLRTh8Quk/QTae6kXXKwQ6qzRNZkHxpUm999YqHQgx3ZP3kaaReO8VQSUgUOgtewX04Zf5TUiHSRbZrw8RhKTwoqYixNhMvxMzKlI+SbUZEMAfH/QnSvYhJ1HLLmC+Wsm1Rkb9F3+P2ThQm5sWh6ReB9DJvPzAyWX5z4nt8k6wGNDIL2Nbwjc/qoh2mnYn8qwxtFTZVU1haAsHq2surIhZRkdZmOVVYClHUMli1qgmtk9ST2L4uYieb6WybwlKp3+9Ucgprc5X9/CLZg2bZbCo3/yr17mZeW/suR4lcqruQ2s2guwP8e7Cwj73ARinKhTJUXrdFzc+jOREpv6umezx1gG8VwMwrs2mh/LvJLY6Ta095mkDSIM6HVmHmDe7NznjbSKjr4Qk/0T8B3MoWXuIzaufG6CyuhR2NMzY3pXUwsIpJPMnJIdBB+Svwb3+embgqUjN77dmC896d+4l6iYmujmUXauwVGIwfkDY3Gx2qHwGJ5Uhb5JTzoKeGpZtxCGqDtZBXWCl9JZ3PSqMvp+Q5io9ozkboF7T3kIToBHk5EFt6HD9nyTrjKIRlf2D2sy95OftqOjdOLCbcmQIy/SZZ19h8F2r3dvr6B4JKU/F7742Vm9/IG5IgynPyP4/VqsS+rJyj9OknV98KRnS7aD0tMBRfnw7wZBN1Krw3VXv6iByiaMkIAU3aPknmR8kjPijuQHUSsFM73x3dytUM/eVUVT9ySSgGQbWbMP6dIKkH/aejiTcOhGldpYU7FRgOmhLhanoRr1ZDGnJomAPfMWKqY8E5FeOxcJKD6mNOKAnyZRds0BI4UJdynM1hvezgItfhaCkFwbX9zLiP22Qb1aZwd595xdXOmycBp6KBkJhxvYpRkPQX83XyNLsbN3ckw4I906/KPD5GvHdnACZ85sk0/gyartn9RBrg+MmR1x92+NrSe4fKYsw0ZotWH+UgK8Y6Tb6KjUVsqBryQkIf3IxBM3nWcSA1SUUC2xq7WrOoOXsTvYduDfhLSRX4kzjNLbUaWi/WRTfBql3lSne8dKL55rM5wp1busVePg1p1HERUgRdRZk/qqQrfRMEnlDTCbnv1dceaKRmpgNgqVIUQBrQ3Q8XQdYns6cA8gsbCmB+3pOScbireDWScyW/BKBZUQ+u8xwRWv0Fj0RhYeEvDD4rQ3Y9ZqhJqhwHB8WAvCce66atAllmodIQFcz5njCdeSBG98xpDc9Obs278lRUd9rMTHfr/+q8f6K5wT0akhIRzQo+mpXTpRAjL0HAyOHCDRHmiUfmszybI2io9h+Q68/yO/owan1ELjIPzQSHGnKAl4Ubdt4IE9h/qc154VTtxfUOKJZr9aU7xocgPwtyUwJAbHm2gMXtEfas8HwhjBZmku08Y9L/6i8tyz9zPT2C9Nzu9eMa+Mbaom0V4Y27DdkedsxfSrmG26Th++zfPJ3IUBxlJ3aoSIHl/YQKwGm91NgMplqfEegMe5PuwVVDGQbYPT0+0TsnSCzoUiDco7GHMr9fsYxb+/2xf63i2FKnm51+Db9Nt9slbNk03A0WF01hFbd4FN86k51I8YX5P9OgB8LbsR7yeACwnMWIjBYGrpToh4Hnfkc8MI+Xlu74ohIrJRRE3MviVbCi0z5fyYkQmLNOmvLP2KTLq1CJkBeMPHr4lKrkud3tpEn8xypHnG5V6/a9NdLyisADdOYYZ+LBeE7MlZCM8O7nDwKYb+8uFHS28zda3YoTcWYIE+xAmNuqC4EH6YnObCIzYkyX9qM1d10gQ8PlnNJhatRd5waGrl7EE2O5P/obLW8YVPFc66HQh0gwbEPNp8MjEhMFoEI7t956DADE5kPbg0wA29UcjgScbSIR27C7WH1o3lSw/GAxfAcuMQW4Ansc/b1bEpR1DjFFhC2LkJEYXPmleF0gKC+xdkdII7vStvlA9e68fd9zAKKr9ohBn2BuK8Ww4rXxZDf7Y9itIQ+XfYR9OW1SjtMenrB0xsYvKMfKu7jXHHm4Qp2rEsOC1d2ZMly2d6eS7dF0/ZnNAw73KpSOSRcYr42Mho8RpO3Yu0LNGx0PzxeuC7ss9VwI8VoJQjFUXbNNZ3nKio8aQorQOXI7c1zqslk+bD5VdXQutuWAeWg/k/VjR3Xi8yqPulZb6sGwYBc3aA5DOX9QLnqD7OrM/w6IJxSy36WNZuatrqge8o6Iz9K5qlZD7lE/tZjWGlcrRW+YnJOLFqBi6MxmyTdemj2wj2Xr0dat8/FsxniMrF+sumWyugv8CP89/cs7zNCW42lheKEt/IK1HtbnqmNthrKKB/cABAvuznXlql+Wzh+z1Ay2fSf/Y7GGCVpsCqgLzduvMJPtvRaGMhXxDq9zIDAG4kFA8janjaaOB7H/LMVV1Gaz5S1eRs0UGMlKCyq84VRdUQ5n70RpvRNOPvPTdDPfRxYFptpceW+2w/0BmyqPmqogt0lp0XdC1UaJgqRfIUi3vwEGVFQ9p1vEgiF6fyKgmRQIRJqSpE5EvjT/9dXEmnD3Z6gQK8Ejmc0NyFif+C9aeV0cJ2lzdVIKxDf3IDoWpAzHB9GvhdQ0lDhwqukJ3Z+hL2w+92lklgUVxoMoZ4kbVyBhhOsj38uIAeDtzF4gspFjqUD6Avz76Lgw==",
+            "dek_hex": "4107ff923c81cec3f71402d0607643167d6ee9e2f7cb26ab857aace6ad7ff7a2",
+            "key_hex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+            "keyring_b64": "ewogICJ2ZXJzaW9uIjogMSwKICAiY3JlYXRlZCI6IDE3OTgwNzA3MzguNzMyNzY2MiwKICAibWV0aG9kcyI6IHsKICAgICJwYXNzcGhyYXNlIjogewogICAgICAic2FsdCI6ICJQSkNlMlNVNjhKMlZBN3pxTkpPYmFnPT0iLAogICAgICAibiI6IDY1NTM2LAogICAgICAiciI6IDgsCiAgICAgICJwIjogMSwKICAgICAgIndyYXBwZWQiOiAiU2s5Q1FrOVVMVVZPUXpFSzdQNFRuMWR5R3FaQStsWEdiVjB2djdmai9YaWo3RHNLeDVLN1BPM1lxNThJbXFlOEg0MU9mb1BHdDdKb0R6b0VDSVcwZXkrL1JQWVdqTjZ2IgogICAgfSwKICAgICJyZWNvdmVyeSI6IHsKICAgICAgInNhbHQiOiAibTVvbmxwR1ZVWlFsZVVHRjVzb0RmUT09IiwKICAgICAgIndyYXBwZWQiOiAiU2s5Q1FrOVVMVVZPUXpFS2lPbGJObVJGbStiSkE3Z0J2R3dhS3loL3RhSDFkZm5iMzI2VitEbXJVbVhqZVJrOGswMXBCUktkV1pxZS82M1l5aC9TSlk3MUZZYnc5anhFIgogICAgfQogIH0KfQ==",
+            "nonce_hex": "000102030405060708090a0b",
+            "passphrase": "fictional-\u03c0-passphrase",
+            "plain_b64": "ZmljdGlvbmFsIGtub3duIHZlY3RvciBvbmx5",
+            "purpose": "db",
+            "recovery": "6THX-VOL7-QUNN-GITI-FL23-ASJ5-PNXR-HMVB",
+            "reference_backend": "cryptography 51.0.1",
+            "schema": "CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY,value TEXT);",
+            "synthetic_only": true
+          }
+          END_REVIEWED_FILE_fd03049b4c49
+          cat > guided-dashboard.patch <<'END_REVIEWED_FILE_d5e110462604'
+          --- a/server/dashboard.html
+          +++ b/server/dashboard.html
+          @@ -64,6 +64,7 @@
+             <h1>JobBot <span class="ver" id="verTag">v__JOBBOT_VERSION__</span></h1>
+             <select id="careerSel" title="Career path"></select>
+             <nav id="nav">
+          +    <button data-t="welcome" class="local-only">Start here</button>
+               <button data-t="queue" class="on">Review queue</button>
+               <button data-t="apps">Applications</button>
+               <button data-t="companies">Companies</button>
+          @@ -90,6 +91,40 @@
+             <div id="phonebar"></div>
+             <p class="mut" id="stuckMaps"></p>
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          +  <section id="t-welcome" class="hide local-only">
+          +    <div class="card">
+          +      <h2>Set up JobBot</h2>
+          +      <p>This step does not ask for or send your personal information. It sets up the local AI that helps match jobs and review documents. No personal details or résumé are needed yet.</p>
+          +      <h3>1. Open Ollama (your local AI app)</h3>
+          +      <p>If you already have Ollama running, use Check again below. Otherwise, get the official app, open it and follow its setup prompts. Choose local models; you do not need a cloud account.</p>
+          +      <a class="g" href="https://ollama.com/download" target="_blank" rel="noopener noreferrer">Get Ollama (official download)</a>
+          +      <p class="mut">Mac: current Ollama requires macOS 14 or newer. Intel uses the CPU and may be slow; Apple Silicon supports GPU acceleration. JobBot's Mac package is separately tested for supported machines.</p>
+          +      <h3>2. Choose a local model</h3>
+          +      <label for="guideCatalog">Choose a model to download in the Ollama app, or reuse one you already have</label>
+          +      <select id="guideCatalog">
+          +        <option value="">Choose a model (nothing downloads here)</option>
+          +        <option value="llama3.2:3b">Llama 3.2 3B — about 2.0 GB (JobBot's current starter default)</option>
+          +        <option value="qwen3:1.7b">Qwen3 1.7B — about 1.4 GB (smaller; quality not guaranteed)</option>
+          +        <option value="qwen3:4b">Qwen3 4B — about 2.5 GB (larger; needs more resources)</option>
+          +        <option value="installed">Use a model I already have, including a compatible custom local model</option>
+          +      </select>
+          +      <p id="guideInstructions" class="mut" role="status">Choose above to see the next step. Download sizes are estimates, not RAM or total disk requirements. JobBot does not download automatically.</p>
+          +      <a id="guideModelLink" class="hide" target="_blank" rel="noopener noreferrer">Model details and license</a>
+          +      <h3>3. Check and use an installed model</h3>
+          +      <div class="row"><button class="b" id="guideCheck" type="button">Check again</button><span id="guideStatus" class="mut" role="status" aria-live="polite"></span></div>
+          +      <label for="guideInstalled">Installed local models</label>
+          +      <select id="guideInstalled" disabled><option value="">Check for installed models</option></select>
+          +      <button class="b" id="guideUse" type="button" disabled>Use this local model</button>
+          +      <p class="mut">This only checks metadata and saves your chosen model name. No chat prompt, résumé, cloud fallback or model download is triggered here. Actual AI performance is tested separately.</p>
+          +      <h3>4. Continue when you're ready</h3>
+          +      <div class="row"><button class="b" type="button" id="guideContinue" disabled>Continue to my info</button><button class="g" type="button" data-go="setup">Skip for now / advanced settings</button></div>
+          +      <p class="mut">If you skip, local AI matching may not work until you install or choose a model.</p>
+          +      <h3>Optional: browser form helper</h3>
+          +      <p>Not needed for job search or résumé matching. The unpacked extension requests access on all websites and can read or fill forms. Only install it later if you understand and want that access. Review every application yourself; auto-submit stays off by default.</p>
+          +      <button class="g" type="button" data-go="extension">Learn about the optional extension</button>
+          +    </div>
+          +  </section>
+          +
+             <section id="t-queue">
+               <div id="rreview"></div>
+               <div class="row" style="margin-bottom:10px">
+          @@ -480,7 +515,7 @@
+              <label style="margin-top:14px"><input type="checkbox" id="rkOk" style="width:auto"> I saved my recovery key</label>
+              <div class="row"><button class="b" id="rkGo" disabled>Continue</button></div></div>`;
+             $("#rkOk").onchange=e=>$("#rkGo").disabled=!e.target.checked;
+          -  $("#rkGo").onclick=()=>{if(first)location.hash=document.documentElement.dataset.jobbotExt==="1"?"#setup":"#extension";boot();};
+          +  $("#rkGo").onclick=()=>{if(first)location.hash=IS_PHONE?"#setup":"#welcome";boot();};
+           }
+           function gateUnlock(g){
+             const hasPw=SEC.methods.includes("passphrase"),hasOs=SEC.methods.includes("os");
+          @@ -496,6 +531,51 @@
+             $("#uSwap").onclick=e=>{e.preventDefault();$("#uPw").classList.toggle("hide");$("#uRk").classList.toggle("hide");};
+           }
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          +// BEGIN guided-first-run
+          +const GUIDE_CATALOG={
+          +  "llama3.2:3b":{size:"about 2.0 GB",url:"https://ollama.com/library/llama3.2:3b"},
+          +  "qwen3:1.7b":{size:"about 1.4 GB",url:"https://ollama.com/library/qwen3:1.7b"},
+          +  "qwen3:4b":{size:"about 2.5 GB",url:"https://ollama.com/library/qwen3:4b"}
+          +};
+          +let guideSeen=false,guideModels=[],guideBusy=false;
+          +$("#guideCatalog").onchange=()=>{
+          +  const name=$("#guideCatalog").value, item=GUIDE_CATALOG[name], link=$("#guideModelLink");
+          +  link.classList.toggle("hide",!item);
+          +  if(item){link.href=item.url;$("#guideInstructions").textContent="In the Ollama app, select the local model named "+name+" ("+item.size+"), follow its own download prompts, then return here and click Check again. Do not upload any résumé to set it up.";}
+          +  else{$("#guideInstructions").textContent=name==="installed"?"Open Ollama, then click Check again below. You can use any compatible local model that is verified on this computer.":"Choose a model above. Nothing downloads automatically.";link.removeAttribute("href");}
+          +};
+          +function guideClear(){
+          +  guideModels=[];$("#guideInstalled").replaceChildren();
+          +  const placeholder=document.createElement("option");placeholder.value="";placeholder.textContent="Choose an installed model";$("#guideInstalled").append(placeholder);
+          +  $("#guideInstalled").disabled=true;$("#guideUse").disabled=true;$("#guideContinue").disabled=true;
+          +}
+          +async function guideCheck(){
+          +  if(guideBusy||IS_PHONE)return;guideSeen=true;guideBusy=true;guideClear();$("#guideCheck").disabled=true;
+          +  $("#guideStatus").textContent="Checking the AI app…";
+          +  try{
+          +    const r=await api("/api/guide/models");
+          +    const text={unreachable:"Ollama did not answer. Install or open the official app, then check again.",empty:"Ollama is running. No models are installed yet; choose a local model above.",unverified:"Ollama answered, but no local model could be verified. Check again or use advanced settings.",custom:"You already have a different AI connection configured. Use advanced settings to review it; nothing changed.",ready:"Local model metadata found. Choose the one you want to use."};
+          +    $("#guideStatus").textContent=text[r.status]||"Could not verify the AI app. Check again.";
+          +    if(r.status==="ready"&&Array.isArray(r.models)){
+          +      guideModels=r.models;guideModels.forEach((m,i)=>{const o=document.createElement("option");o.value=String(i);o.textContent=m.name+" — "+m.size_gb+" GB on disk";$("#guideInstalled").append(o);});
+          +      $("#guideInstalled").disabled=guideModels.length===0;
+          +      if(r.limited)$("#guideStatus").textContent+=" Showing a bounded list; use advanced settings if your model is missing.";
+          +    }
+          +  }catch{$("#guideStatus").textContent="Could not check the local AI. Check again.";}
+          +  finally{guideBusy=false;$("#guideCheck").disabled=false;}
+          +}
+          +$("#guideCheck").onclick=guideCheck;
+          +$("#guideInstalled").onchange=()=>{$("#guideUse").disabled=guideBusy||$("#guideInstalled").value===""||!guideModels[Number($("#guideInstalled").value)];$("#guideContinue").disabled=true;};
+          +$("#guideUse").onclick=async()=>{
+          +  const index=$("#guideInstalled").value, m=index===""?null:guideModels[Number(index)];
+          +  if(guideBusy||!m)return;guideBusy=true;$("#guideUse").disabled=true;$("#guideCheck").disabled=true;
+          +  try{const r=await api("/api/guide/model",{model:m.name,digest:m.digest});if(!r.ok)throw Error();$("#guideStatus").textContent="Saved "+m.name+". Ready to continue setup; AI performance has not been tested yet.";$("#guideContinue").disabled=false;}
+          +  catch{$("#guideStatus").textContent="The local model changed or could not be saved. Check again.";guideClear();}
+          +  finally{guideBusy=false;$("#guideCheck").disabled=false;}
+          +};
+          +$("#guideContinue").onclick=()=>show("setup");
+          +// END guided-first-run
+          +
+           // ================= app =================
+           let started=false;
+           function startApp(){
+          @@ -503,10 +583,11 @@
+             const mailLink=/^#emails\/([0-9]{1,18})$/.exec(location.hash);
+             if(mailLink)tab="emails";
+             else if(location.hash.length>1&&document.querySelector(`#nav [data-t="${location.hash.slice(1)}"]`))tab=location.hash.slice(1);
+          -  show(tab);if(mailLink)openMailLink(mailLink[1]);checkLLM();renderPhoneBar();setInterval(()=>{if(!["setup","extension"].includes(tab))refresh();},30000);
+          +  if(tab==="welcome"&&IS_PHONE)tab="queue";
+          +  show(tab);if(mailLink)openMailLink(mailLink[1]);if(tab!=="welcome"){checkLLM();renderPhoneBar();}setInterval(()=>{if(!["setup","extension","welcome"].includes(tab))refresh();},30000);
+           }
+           document.querySelectorAll("#nav button").forEach(b=>b.onclick=()=>show(b.dataset.t));
+          -function show(t){tab=t;history.replaceState(null,"","#"+t);document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));document.querySelectorAll("main>section").forEach(s=>s.classList.toggle("hide",s.id!=="t-"+t));$("#detail").classList.add("hide");refresh();}
+          +function show(t){if(t==="welcome"&&IS_PHONE)t="queue";tab=t;history.replaceState(null,"","#"+t);document.querySelectorAll("#nav button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));document.querySelectorAll("main>section").forEach(s=>s.classList.toggle("hide",s.id!=="t-"+t));$("#detail").classList.add("hide");for(const id of ["#banner","#phonebar","#stuckMaps"])$(id).classList.toggle("hide",t==="welcome");refresh();}
+           // Connected = JobBot heard from the extension recently (it checks in every 2 minutes), or it just answered here.
+           const extOn=()=>document.documentElement.dataset.jobbotExt==="1"||!!(S&&S.extension&&S.extension.age!==null&&S.extension.age<600);
+           const extInstalledOnly=()=>document.documentElement.dataset.jobbotExt==="installed"&&!extOn();
+          @@ -536,7 +617,7 @@
+             const lbl=Object.fromEntries(PROFILE_FIELDS.map(([k,l])=>[k,l.toLowerCase()]));
+             if(S.profile_missing.length)warn.push(`Fill in or fix your ${esc(S.profile_missing.map(k=>(lbl[k]||k)+(S.profile_invalid&&S.profile_invalid[k]?" (should be "+S.profile_invalid[k]+")":"")).join(", "))} in <a href="#setup" data-go="setup">Setup</a>.`);
+             if(!IS_PHONE&&extInstalledOnly())warn.push(`The browser extension is installed but hasn't connected yet. Reload this page; if that doesn't help, see the <a href="#extension" data-go="extension">Extension</a> tab.`);
+          -  else if(!IS_PHONE&&!extOn())warn.push(`Add the browser extension so JobBot can fill in applications. <a href="#extension" data-go="extension">2-minute guide</a>.`);
+          +  else if(!IS_PHONE&&!extOn())warn.push(`Optional: add the browser extension only if you want form filling. It has broad website access. <a href="#extension" data-go="extension">Learn more</a>.`);
+             if(S.push_error&&S.push_error.status)warn.push(`Phone alerts are failing (${esc(String(S.push_error.status))}${S.push_error.reason?": "+esc(S.push_error.reason):""}). Turn alerts off and on again on the phone, or see Setup → Phone.`);
+             if(!IS_PHONE&&S.extension&&S.extension.version&&S.extension_disk_version&&S.extension.version!==S.extension_disk_version)warn.push(`The browser extension is out of date (${esc(S.extension.version)}, installed ${esc(S.extension_disk_version)}). Open brave://extensions and click the reload ↻ on JobBot. Until then it gets no applications.`);
+             if(S.work_questions_missing.length)warn.push(`Answer ${S.work_questions_missing.length===1?"the work question":S.work_questions_missing.length===3?"the three work questions":"the two work questions"} in <a href="#setup" data-go="setup">Setup → About you</a> (${S.work_questions_missing.map(k=>({work_authorized:"authorized to work",needs_sponsorship:"sponsorship",willing_to_relocate:"relocation"})[k]).join(", ")}). Until then JobBot leaves those questions for you on every application.`);
+          @@ -556,6 +637,7 @@
+             CUR=e.target.value;store.set("jb_career",CUR);refresh();
+           };
+           async function refresh(){
+          +  if(tab==="welcome"){if(!guideSeen)guideCheck();return;}
+             try{await loadState();}catch(e){if(e.message!=="locked")$("#banner").innerHTML=`<div class="card">Server error: ${esc(e.message)}</div>`;return;}
+             if(tab==="queue"){renderReviews("#rreview");renderQueue();}if(tab==="apps"){renderReviews("#rreview2");renderApps();}if(tab==="companies")renderCompanies();if(tab==="emails")renderApplicationEmails();if(tab==="outcomes")renderOutcomes();if(tab==="answers")renderAnswers();if(tab==="setup"){renderSetup();renderPhone();renderSecurity();}if(tab==="extension")renderExt();if(tab==="log")renderLog();
+           }
+          @@ -1545,12 +1627,12 @@
+             if(["Firefox","Safari"].includes(BROWSER)){g.innerHTML=`<div class="card"><h2>Use Chrome, Edge or Brave</h2><p>JobBot's extension works in Chrome, Microsoft Edge or Brave (all free). Open this page in one of them:</p><p><code class="k" id="selfUrl">${esc(location.origin)}/#extension</code> <button class="g" data-copy="selfUrl">Copy</button></p></div>`;return;}
+             if(extOn()){g.innerHTML=`<div class="card"><h2>✅ The extension is connected</h2><p>JobBot can now save postings, import your LinkedIn profile and fill in applications in ${esc(BROWSER)}.</p>
+               <div class="row"><button class="b" data-go="setup">Next: your info & resume →</button></div>
+          -    <p class="mut">If ${esc(BROWSER)} ever shows a notice about "developer mode extensions", it's about JobBot — it's safe to keep it.</p></div>`;return;}
+          +    <p class="mut">Review any developer-mode and site-access notices. Keep this extension only if you understand and want its broad website access.</p></div>`;return;}
+             const pick={mac:`In the folder window that opens, press <b>⌘ Shift G</b>, paste the folder address, press Return, then click <b>Select</b>.`,
+                         win:`In the folder window that opens, click the address bar at the top, paste the folder address, press Enter, then click <b>Select Folder</b>.`,
+                         linux:`In the folder window that opens, press <b>Ctrl L</b>, paste the folder address, press Enter, then click <b>Select</b> / <b>Open</b>.`}[OS];
+             g.innerHTML=`<div class="card"><h2>Add JobBot to ${esc(BROWSER)} <span class="mut" style="font-size:14px;font-weight:normal">— about 2 minutes, one time</span></h2>
+          -   <p class="mut">JobBot's extension comes from this computer rather than a web store, so ${esc(BROWSER)} needs one switch turned on to accept it. That switch only allows extensions from your own computer; it doesn't change anything else.</p>
+          +   <p class="mut">Optional for autofill, not needed for search or matching. This unpacked extension requests access on all websites and can read or fill forms. Review browser permissions before installing; do not install if you are uncomfortable with that access.</p>
+              <div class="step"><div class="n">1</div><div class="grow"><h3>Open the extensions page</h3>
+                <p>Websites aren't allowed to open it for you, so copy this, paste it into a new tab's address bar, and press Enter:</p>
+                <div class="row"><code class="k" id="extUrl" style="font-size:16px">${EXT_URL}</code><button class="b" data-copy="extUrl">Copy</button></div></div></div>
+          END_REVIEWED_FILE_d5e110462604
+          cat > guided-server.patch <<'END_REVIEWED_FILE_1523321570de'
+          --- a/server/jobbot.py
+          +++ b/server/jobbot.py
+          @@ -54,6 +54,7 @@
+           import career_match_routes  # read-only owner matching preview
+           import resume_editor
+           import public_boards
+          +import first_run_models
+           import source_manager
+           from posted_pay import DESCRIPTION_STORAGE_CAP, NO_PAY, pay_places, posted_pay
+           import webpush  # noqa: E402  (pure-Python Web Push, same folder)
+          @@ -5403,6 +5404,29 @@
+               return 200, {"ok": True}
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          +def r_guide_models(m, b, qs):
+          +    return 200, first_run_models.status(CONFIG["llm"].get("ollama_url"))
+          +
+          +
+          +def r_guide_select(m, b, qs):
+          +    # Metadata verification only; do not infer, pull, wake worker or change writers.
+          +    global CONFIG
+          +    url = CONFIG["llm"].get("ollama_url")
+          +    if not first_run_models.confirmed_choice(url, b):
+          +        return 409, {"ok": False, "error": "The selected local model is no longer verified. Check again."}
+          +    with _learning_changed:
+          +        if not DB.is_open or CONFIG["llm"].get("ollama_url") != url:
+          +            return 409, {"ok": False, "error": "The AI connection changed. Check again."}
+          +        old = CONFIG
+          +        CONFIG = deep_merge(CONFIG, {"llm": {"model": b["model"]}})
+          +        try:
+          +            save_config()
+          +        except Exception:
+          +            CONFIG = old
+          +            return 500, {"ok": False, "error": "Could not save the local model selection."}
+          +    return 200, {"ok": True, "model": b["model"]}
+          +
+          +
+           def r_ai_models(m, b, qs):
+               try:
+                   tags = _ollama_get("/api/tags").get("models", [])
+          @@ -6292,6 +6316,8 @@
+               ("GET", r"/api/boards/check$", lambda m, b, qs: (200, check_boards(_career_from({}, qs)))),
+               ("POST", r"/api/boards/add$", r_board_add),
+               ("GET", r"/api/ai/models$", r_ai_models),
+          +    ("GET", r"/api/guide/models$", r_guide_models, "local", "owner"),
+          +    ("POST", r"/api/guide/model$", r_guide_select, "local", "owner"),
+               ("POST", r"/api/review$", r_review, "shared"),
+               ("GET", r"/api/push/key$", r_push_key),
+               ("POST", r"/api/push/subscribe$", r_push_sub),
+          @@ -6529,6 +6555,8 @@
+                               break
+                           if "owner" in flags and (extension_request or (remote and not session_ok(self.headers.get("Cookie")))):
+                               return self._send(403, {"error": "Open JobBot on this computer or a paired phone."})
+          +                if method == "POST" and u.path == "/api/guide/model" and not self._outcome_origin_ok(remote):
+          +                    return self._send(403, {"error": "Model selection must come from JobBot."})
+                           if method == "POST" and u.path.startswith("/api/application-outcomes/") and not self._outcome_origin_ok(remote):
+                               return self._send(403, {"error": "Application outcome writes must come from JobBot."})
+                           if "local" in flags and remote:
+          @@ -6537,6 +6565,8 @@
+                           if method in ("POST", "PATCH"):
+                               if notify:
+                                   body = self._read_body(strict_error="Invalid notification JSON.")
+          +                    elif u.path == "/api/guide/model":
+          +                        body = self._read_body(strict_error="Invalid model selection.", max_bytes=4096)
+                               elif "owner" in flags:
+                                   body = self._read_body(strict_error=("Invalid application outcome JSON." if u.path.startswith("/api/application-outcomes/") else "Invalid application email JSON."), max_bytes=1024 * 1024)
+                               else:
+          END_REVIEWED_FILE_1523321570de
+          cat > intel-lock.json <<'END_REVIEWED_FILE_6b4d6be9d73f'
+          {
+           "status":"INTEL_RESEARCH_CI_ONLY",
+           "source":{"version":"v0.7.0","asset":"jobbot-0.7.0.zip","sha256":"700089e593e23f16b729674002a38aed3bb21d6f743fa3bd02f8d3ac960e3183"},
+           "python":"3.12.16",
+           "architecture":"x86_64",
+           "backend":"pycryptodome-explicit-intel-only",
+           "runtime":{"url":"https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-apple-darwin-install_only.tar.gz","sha256":"b97d29d167d50b9e266b853edfcf8a2ff7923fb063cdf72c7e8f62e4ea9fc2f6"},
+           "source_provenance":{"repo":"Legrandin/pycryptodome","tag":"v4.8.0","commit":"92bce9fa559fc5d01eb68ad43c980f7e9c901b08","commit_signature":"unsigned","pypi_sdist_sha256":"5b3f2e89b0c2850ece98c8df35aac1b7b5fece17a48bf09b2cab04c64662c562","wheel_attestation":"absent; research-only not release"},
+           "wheels":[
+            {"name":"pycryptodome","version":"4.8.0","url":"https://files.pythonhosted.org/packages/90/24/beb97dfe8b35ea1d41c77a36c52c5458ed958a10bda4817b3f01a8632220/pycryptodome-4.8.0-cp39-abi3-macosx_10_9_x86_64.whl","sha256":"28c5850ce2c158153bf11422ceaaf677fbf16aade1dbb792b2326257a8e47021"},
+            {"name":"pypdf","version":"7.4.2","url":"https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl","sha256":"50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7"}
+           ],
+           "golden_fixture_sha256":"a56069e7663354605b626217cfe7822cd8e0ae2f809d2f99db19222624441f39"
+          }
+          END_REVIEWED_FILE_6b4d6be9d73f
+          cat > launch_preview.py <<'END_REVIEWED_FILE_c9b219385a16'
+          """Staged portable-runtime prototype, NOT production package."""
+          import argparse,os,sys,platform,threading,webbrowser,pwd
+          from pathlib import Path
+          def main():
+              parser=argparse.ArgumentParser()
+              parser.add_argument('--smoke',action='store_true',help='isolated packaging test, never open browser')
+              parser.add_argument('--smoke-port',type=int,default=8765)
+              a=parser.parse_args()
+              if not a.smoke and platform.system()!='Darwin':
+                  print('This preview launcher is intended for a macOS package.',file=sys.stderr);return 2
+              port=a.smoke_port if a.smoke else 8765
+              if not 1024<=port<=65535:return 2
+              os.umask(0o077)
+              # Resolve the normal account's home from the OS, not inherited HOME.
+              # Explicit smoke mode is allowed only in the synthetic/private test harness.
+              sys.path.insert(0,str(Path(__file__).resolve().parent))
+              from profile_guard import preview_home,validate_preview_config,acquire_preview_lock
+              try:
+                  base=Path.home().resolve() if a.smoke else Path(pwd.getpwuid(os.getuid()).pw_dir)
+                  home=preview_home(base)
+                  lock_fd=acquire_preview_lock(home)
+                  validate_preview_config(home)
+              except BlockingIOError:
+                  print('Another cooperating JobBot preview owns this profile. Stop; no other listener will be opened.',file=sys.stderr);return 3
+              except (OSError,ValueError,KeyError,UnicodeError):
+                  print('Preview storage or safety settings are unsafe; stop before server startup.',file=sys.stderr);return 2
+              os.environ['JOBBOT_HOME']=str(home)
+              os.environ['JOBBOT_STUCK_DIR']=str(home/'stuck')
+              os.environ['JOBBOT_PORT']=str(port)
+              # The package invokes the embedded interpreter using this file; do not use a system Python fallback.
+              sys.argv=[sys.argv[0]]
+              try:
+                  # Load only the packaged app code, not user site/PYTHONPATH.
+                  sys.path.insert(0,str(Path(__file__).resolve().parent))
+                  import jobbot
+                  if any(jobbot.CONFIG.get('apply',{}).get(k) is not False for k in ('autopilot','auto_submit','auto_acknowledge','learn_from_forms')) or jobbot.CONFIG.get('phone',{}).get('enabled') is not False:
+                      print('Preview safety settings are not off. Stop before using this preview.',file=sys.stderr);return 2
+                  def own_listener_bound(p):
+                      if a.smoke:
+                          print('PROTOTYPE_BOUND_LOOPBACK',flush=True)
+                      else:
+                          threading.Thread(target=webbrowser.open,args=(f'http://127.0.0.1:{p}',),daemon=True).start()
+                  jobbot.main(on_bound=own_listener_bound)
+              except OSError:
+                  # No opening or joining an existing listener on port conflict.
+                  print('JobBot could not start its local server. Close any existing JobBot instance and retry.',file=sys.stderr)
+                  return 2
+              return 0
+          if __name__=='__main__':sys.exit(main())
+          END_REVIEWED_FILE_c9b219385a16
+          cat > loopback-launch.patch <<'END_REVIEWED_FILE_eb59873c3b16'
+          --- a/server/jobbot.py
+          +++ b/server/jobbot.py
+          @@ -6721,7 +6721,7 @@
+                   os._exit(0)
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          -def main():
+          +def main(on_bound=None):
+               rc = cli()
+               if rc is not None:
+                   sys.exit(rc)
+          @@ -6736,6 +6736,8 @@
+                       except (ValueError, OSError):
+                           pass
+               port = int(os.environ.get("JOBBOT_PORT", CONFIG.get("port", 8765)))
+          +    # Bind our loopback socket before unlocking, starting workers, or opening a browser.
+          +    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+               if try_auto_unlock():
+                   status = "unlocked automatically"
+               elif KEYRING.is_setup:
+          @@ -6745,7 +6747,8 @@
+               else:
+                   status = "first run - open the dashboard to set up encryption"
+               threading.Thread(target=worker, daemon=True).start()
+          -    srv = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+          +    if on_bound is not None:
+          +        on_bound(port)
+               print(f"JobBot {VERSION}  data: {HOME} (encrypted)  {status}")
+               print(f"Dashboard: http://127.0.0.1:{port}", flush=True)
+               srv.serve_forever()
+          END_REVIEWED_FILE_eb59873c3b16
+          cat > macho_audit.py <<'END_REVIEWED_FILE_e504e8c96808'
+          """Draft static Mach-O portability screening; native execution required.
+          @rpath resolution is not completely established by this screen."""
+          import pathlib,re,subprocess
+          MAGIC={bytes.fromhex(s) for s in ('feedface','cefaedfe','feedfacf','cffaedfe','cafebabe','bebafeca','cafebabf','bfbafeca')}
+          SYSTEM_PREFIX=('/usr/lib/','/System/Library/')
+          def in_bundle(path,app):return pathlib.Path(path).resolve().is_relative_to(app.resolve())
+          def safe_link(name, binary, app, runtime_exe, launcher_exe):
+              if name.startswith(SYSTEM_PREFIX):return '..' not in pathlib.PurePosixPath(name).parts
+              if name.startswith('/'):return False # absolute build paths break relocation, even if inside staging bundle
+              if name=='@loader_path':return in_bundle(binary.parent,app)
+              if name=='@executable_path':return all(in_bundle(p.parent,app) for p in (runtime_exe,launcher_exe))
+              if name.startswith('@loader_path/'):return in_bundle(binary.parent/name.removeprefix('@loader_path/'),app)
+              if name.startswith('@executable_path/'):
+                  # Both known executable contexts must stay within owned bundle.
+                  tail=name.removeprefix('@executable_path/')
+                  return all(in_bundle(p.parent/tail,app) for p in (runtime_exe,launcher_exe))
+              if name.startswith('@rpath/'):
+                  # Screen lexical traversal; exact resolution needs native loader evidence.
+                  return '..' not in pathlib.PurePosixPath(name.removeprefix('@rpath/')).parts
+              return False
+          def deployment_versions(output):
+              found=[]
+              for block in re.split(r'(?=Load command \d+)',output):
+                  if 'cmd LC_BUILD_VERSION' in block:
+                      p=re.search(r'^\s*platform\s+([A-Za-z0-9_]+)',block,re.M)
+                      if not p or p.group(1).lower() not in ('1','macos'):raise ValueError('unverified Mac platform in load command')
+                      m=re.search(r'^\s*minos\s+(\d+(?:\.\d+)*)',block,re.M)
+                  elif 'cmd LC_VERSION_MIN_MACOSX' in block:
+                      m=re.search(r'^\s*version\s+(\d+(?:\.\d+)*)',block,re.M)
+                  else:continue
+                  if not m:raise ValueError('missing deployment target field')
+                  v=tuple(int(x) for x in m.group(1).split('.'))
+                  found.append((v+(0,0,0))[:3])
+              return found
+          def out(args):return subprocess.check_output([str(a) for a in args],text=True)
+          def audit(app,arch):
+              app=pathlib.Path(app).resolve();rt=app/'Contents/Resources/runtime/bin/python3';launch=app/'Contents/MacOS/JobBot'
+              count=0
+              for p in app.rglob('*'):
+                  if not p.is_file() or p.is_symlink():continue
+                  if not in_bundle(p,app):raise ValueError('Mach-O scan escaped bundle')
+                  with p.open('rb') as f:header=f.read(4)
+                  if header not in MAGIC or 'Mach-O' not in out(['/usr/bin/file',p]):continue
+                  count+=1
+                  if arch not in out(['/usr/bin/lipo','-archs',p]).strip().split():raise ValueError('missing expected Mach-O architecture')
+                  deps=out(['/usr/bin/otool','-L',p])
+                  names=re.findall(r'^\s+(.+?) \(compatibility version ',deps,re.M)
+                  load=out(['/usr/bin/otool','-l',p])
+                  for block in re.split(r'(?=Load command \d+)',load):
+                      if 'cmd LC_RPATH' in block:
+                          match=re.search(r'^\s*path\s+(.+?) \(offset \d+\)',block,re.M)
+                          if not match:raise ValueError('unparsed LC_RPATH')
+                          name=match.group(1)
+                          if name.startswith('@rpath'):raise ValueError('recursive LC_RPATH')
+                          names.append(name)
+                  if any(not safe_link(n,p,app,rt,launch) for n in names):raise ValueError('unconfined native library path')
+                  # Fat otool may include multiple slices; conservatively screen all min versions.
+                  versions=deployment_versions(load)
+                  if not versions or any(v>(14,0,0) for v in versions):raise ValueError('native deployment target absent/exceeds advertised macOS 14')
+              if not count:raise ValueError('no native Mach-O files found')
+              print('Static Mach-O screens passed:',count,'files; native loader smoke and real OS compatibility still required')
+          END_REVIEWED_FILE_e504e8c96808
+          cat > native_crypto_smoke.py <<'END_REVIEWED_FILE_1cb2b7389867'
+          """Native alternate-only synthetic compatibility against golden PyCA source vectors."""
+          import sys,io,json,base64,os,tempfile,importlib.util,hashlib
+          from pathlib import Path
+          from unittest.mock import patch
+          app=Path(sys.argv[1]).resolve();fixture=Path(sys.argv[2])
+          sys.path.insert(0,str(app/'Contents/Resources/jobbot/server'))
+          assert importlib.util.find_spec('cryptography') is None
+          import Crypto,pypdf,vault
+          root=app/'Contents/Resources/runtime'
+          assert Crypto.__version__=='4.8.0' and pypdf.__version__=='7.4.2'
+          assert Path(Crypto.__file__).resolve().is_relative_to(root.resolve())
+          assert Path(pypdf.__file__).resolve().is_relative_to(root.resolve())
+          g=json.loads(fixture.read_text());assert g['synthetic_only'] and g['reference_backend']=='cryptography 51.0.1'
+          K=bytes.fromhex(g['key_hex']);N=bytes.fromhex(g['nonce_hex']);plain=base64.b64decode(g['plain_b64']);blob=base64.b64decode(g['blob_b64'])
+          assert vault.unseal(K,blob,g['purpose'])==plain
+          with patch.object(os,'urandom',return_value=N):assert vault.seal(K,plain,g['purpose'])==blob
+          def denied(k,b,p):
+              try:vault.unseal(k,b,p)
+              except ValueError:return
+              raise AssertionError('unauthenticated plaintext returned')
+          denied(b'Z'*32,blob,'db');denied(K,blob,'dek');denied(K,blob[:-1],'db')
+          for i in (0,len(vault.MAGIC),len(vault.MAGIC)+12,len(blob)-1):
+              b=bytearray(blob);b[i]^=1;denied(K,bytes(b),'db')
+          print('PASS original PyCA golden AES-256-GCM bytes both directions; wrong key/purpose/truncation/tamper denied')
+          with tempfile.TemporaryDirectory() as td:
+           p=Path(td);keyring=base64.b64decode(g['keyring_b64']);dbbytes=base64.b64decode(g['db_b64'])
+           (p/'keyring.json').write_bytes(keyring);(p/'jobbot.db.enc').write_bytes(dbbytes)
+           ring=vault.Keyring(p);dek=bytes.fromhex(g['dek_hex']);assert ring.unlock_passphrase(g['passphrase'])==dek and ring.unlock_recovery(g['recovery'])==dek
+           for call,arg in ((ring.unlock_passphrase,'wrong'),(ring.unlock_recovery,'wrong')):
+              try:call(arg)
+              except ValueError:pass
+              else:raise AssertionError('wrong credential accepted')
+           db=vault.EncryptedDB(p,g['schema']);db.open(dek);assert db.conn.execute('SELECT value FROM notes').fetchone()[0]=='fictional fixture';db.close()
+           assert (p/'keyring.json').read_bytes()==keyring and (p/'jobbot.db.enc').read_bytes()==dbbytes
+           print('PASS original PyCA synthetic keyring/recovery/database opens without migration or rewrite')
+          with tempfile.TemporaryDirectory() as td:
+           p=Path(td);ring=vault.Keyring(p);dek,code=ring.create('passphrase','fictional native phrase')
+           assert ring.unlock_passphrase('fictional native phrase')==dek and ring.unlock_recovery(code)==dek
+           db=vault.EncryptedDB(p,g['schema']);db.open(dek);db.conn.execute("INSERT INTO notes(value) VALUES ('new fictional native row')");db.conn.commit();db.touch();db.save();db.close()
+           again=vault.EncryptedDB(p,g['schema']);again.open(dek);assert again.conn.execute('SELECT value FROM notes').fetchone()[0]=='new fictional native row';again.close()
+           print('PASS fresh native alternate-only keyring/snapshot write and reopen; no real data')
+          # Cross-backend golden reference is exact original PyCA wire fixture, not PyCA running on unsupported Intel.
+          END_REVIEWED_FILE_1cb2b7389867
+          cat > native_smoke_intel.py <<'END_REVIEWED_FILE_9c77e427e259'
+          """Synthetic Mac native package smoke (not GUI or model acceptance)."""
+          import json,os,platform,socket,subprocess,sys,tempfile,time,urllib.request
+          from pathlib import Path
+          app=Path(sys.argv[1]).resolve();arch=sys.argv[2];res=app/'Contents/Resources';py=res/'runtime/bin/python3';src=res/'jobbot/server/launch_preview.py'
+          assert platform.system()=='Darwin' and platform.machine()==arch
+          with tempfile.TemporaryDirectory(prefix='jobbot-native-home-') as temp:
+              home=Path(temp); old=home/'.jobbot';old.mkdir();sentinel=old/'fictional-sentinel';sentinel.write_text('unchanged')
+              # No user Python path, PATH only OS utilities, no inherited provider credentials.
+              env={'HOME':temp,'PATH':'/usr/bin:/bin','TMPDIR':temp,'LANG':'C.UTF-8'}
+              check='''import sys,io,pathlib,platform,importlib.util,Crypto,pypdf
+          assert importlib.util.find_spec("cryptography") is None
+          from Crypto.Cipher import AES
+          k=b"X"*32;nonce=b"0"*12;cipher=AES.new(k,AES.MODE_GCM,nonce=nonce,mac_len=16);ct,tag=cipher.encrypt_and_digest(b"fictional")
+          cipher=AES.new(k,AES.MODE_GCM,nonce=nonce,mac_len=16);assert cipher.decrypt_and_verify(ct,tag)==b"fictional"
+          buf=io.BytesIO();w=pypdf.PdfWriter();w.add_blank_page(width=72,height=72);w.encrypt("fictional",algorithm="AES-256");w.write(buf);buf.seek(0)
+          r=pypdf.PdfReader(buf);assert r.decrypt("wrong")==0 and r.decrypt("fictional")!=0 and len(r.pages)==1
+          root=pathlib.Path(sys.executable).resolve().parents[1]
+          assert pathlib.Path(Crypto.__file__).resolve().is_relative_to(root)
+          assert pathlib.Path(pypdf.__file__).resolve().is_relative_to(root)
+          assert Crypto.__version__=="4.8.0"
+          import subprocess
+          assert subprocess.check_output([sys.executable,"-I","-B","-c","import sys;print(sys.executable)"],text=True).strip()==sys.executable
+          print(pathlib.Path(sys.executable).resolve(),platform.machine())
+          '''
+              out=subprocess.check_output([str(py),'-I','-B','-c',check],text=True,env=env).strip()
+              assert str(py.resolve()) in out and out.endswith(arch)
+              print('PASS embedded native interpreter, crypto and PDF imports/roundtrip')
+              def run(port):return subprocess.Popen([str(py),'-I','-B',str(src),'--smoke','--smoke-port',str(port)],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True)
+              with socket.socket() as s:
+                  s.bind(('127.0.0.1',0));s.listen(1);port=s.getsockname()[1]
+                  p=run(port);out,err=p.communicate(timeout=20)
+                  assert p.returncode==2 and 'PROTOTYPE_BOUND_LOOPBACK' not in out
+              print('PASS occupied port refuses readiness')
+              with socket.socket() as s:s.bind(('127.0.0.1',0));port=s.getsockname()[1]
+              p=run(port); opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+              try:
+                  for _ in range(100):
+                      assert p.poll() is None
+                      try:
+                          with opener.open(f'http://127.0.0.1:{port}/healthz',timeout=.3) as r:health=json.load(r)
+                          break
+                      except OSError:time.sleep(.1)
+                  else:raise AssertionError('no local readiness')
+                  assert health['ok'] and health['locked'] and not health['setup'] and health['version']=='0.7.0-dev'
+                  with opener.open(f'http://127.0.0.1:{port}/',timeout=1) as r:assert b'Get Ollama (official download)' in r.read()
+                  with opener.open(f'http://127.0.0.1:{port}/icon-192.png',timeout=1) as r:assert r.read().startswith(b'\x89PNG')
+              finally:p.terminate();out,err=p.communicate(timeout=15)
+              assert p.returncode==0 and 'PROTOTYPE_BOUND_LOOPBACK' in out
+              assert sentinel.read_text()=='unchanged' and list(old.iterdir())==[sentinel]
+              print('PASS fresh locked dashboard and assets; old fictional profile untouched; owned process stops')
+          print('No actual model, employer, app GUI/keychain setup or Gatekeeper download tested; no automatic submit.')
+          END_REVIEWED_FILE_9c77e427e259
+          cat > profile_guard.py <<'END_REVIEWED_FILE_7f894e846e84'
+          """Metadata-only conservative preview-profile preflight. Not a same-user tamper defense."""
+          import os,stat
+          from pathlib import Path
+          def normal_directory(p,uid):
+              s=p.lstat()
+              if not stat.S_ISDIR(s.st_mode) or s.st_uid!=uid or s.st_mode&0o022:
+                  raise ValueError('unsafe preview directory metadata')
+          def validate_tree(p,uid):
+              # No file opens/contents; reject existing symlinks, special files, cross-owner,
+              # permissive leaf files and hardlinks. App later opens paths normally: no
+              # guarantee against a concurrent same-user rename or write after this preflight.
+              pending=[p];count=0
+              while pending:
+                  current=pending.pop();normal_directory(current,uid)
+                  with os.scandir(current) as entries:
+                      for e in entries:
+                          count+=1
+                          if count>10000:raise ValueError('profile inventory too large')
+                          s=e.stat(follow_symlinks=False)
+                          if s.st_uid!=uid:raise ValueError('unsafe profile ownership')
+                          if stat.S_ISDIR(s.st_mode):
+                              if s.st_mode&0o022:raise ValueError('writable profile directory')
+                              pending.append(Path(e.path))
+                          elif stat.S_ISREG(s.st_mode):
+                              if s.st_nlink!=1 or s.st_mode&0o022:raise ValueError('linked or writable profile file')
+                          else:raise ValueError('linked/special profile member')
+          def preview_home(base):
+              uid=os.getuid()
+              base=Path(base)
+              # Base is trusted passwd home in normal launch; test explicitly supplies isolated home.
+              if not base.is_absolute() or base.resolve()!=base:raise ValueError('noncanonical home path')
+              normal_directory(base,uid)
+              p=base
+              for name in ('Library','Application Support','JobBot Public Preview 0.7'):
+                  p=p/name
+                  try:p.mkdir(mode=0o700)
+                  except FileExistsError:pass
+                  normal_directory(p,uid)
+              # Do not chmod inherited paths or touch legacy data. Preview leaf must be private.
+              if p.lstat().st_mode&0o077:raise ValueError('preview leaf must be private')
+              validate_tree(p,uid)
+              marker=p/".jobbot-preview-profile-v1"
+              expected=b"jobbot-public-preview-0.7"+bytes([10])
+              if not marker.exists():
+                  # Never adopt an existing unlabeled directory or copied older vault.
+                  if any(p.iterdir()):raise ValueError('unmarked nonempty preview profile')
+                  fd=os.open(marker,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
+                  try:
+                      if os.write(fd,expected)!=len(expected):raise ValueError('preview marker short write')
+                      os.fsync(fd)
+                  finally:os.close(fd)
+              else:
+                  fd=os.open(marker,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
+                  try:
+                      s=os.fstat(fd)
+                      if not stat.S_ISREG(s.st_mode) or s.st_uid!=uid or s.st_nlink!=1 or s.st_size!=len(expected) or os.read(fd,len(expected)+1)!=expected:
+                          raise ValueError('invalid preview marker')
+                  finally:os.close(fd)
+              return p
+          def validate_preview_config(home):
+              """Read only bounded existing preview config before importing server (which writes config)."""
+              import json
+              p=home/'config.json'
+              if not p.exists():
+                  if any(x.name not in ('.jobbot-preview-profile-v1','.jobbot-preview.lock') for x in home.iterdir()):
+                      raise ValueError('nonempty preview missing config')
+                  return
+              fd=os.open(p,os.O_RDONLY|os.O_NONBLOCK|os.O_NOFOLLOW)
+              try:
+                  s=os.fstat(fd)
+                  if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1 or not 0<s.st_size<=1024*1024:
+                      raise ValueError('unsafe preview config metadata')
+                  with os.fdopen(fd,'rb',closefd=False) as f:raw=f.read(1024*1024+1)
+                  if len(raw)!=s.st_size:raise ValueError('preview config changed')
+              finally:os.close(fd)
+              def unique(items):
+                  d={}
+                  for k,v in items:
+                      if k in d:raise ValueError('duplicate config field')
+                      d[k]=v
+                  return d
+              def invalid_constant(_):raise ValueError("invalid JSON constant")
+              data=json.loads(raw,object_pairs_hook=unique,parse_constant=invalid_constant)
+              if not isinstance(data,dict) or 'search' in data:raise ValueError('malformed or legacy preview config')
+              if any(k in data and not isinstance(data[k],dict) for k in ('llm','discovery')):raise ValueError('invalid config section')
+              for section,fields in [('apply',('autopilot','auto_submit','auto_acknowledge','learn_from_forms')),('phone',('enabled',))]:
+                  x=data.get(section,{})
+                  if not isinstance(x,dict) or any(k in x and x[k] is not False for k in fields):raise ValueError('unsafe preview settings')
+          def acquire_preview_lock(home):
+              """Hold for process lifetime; advisory only for cooperating launchers."""
+              import fcntl
+              fd=os.open(home/'.jobbot-preview.lock',os.O_RDWR|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC|os.O_NONBLOCK,0o600)
+              try:
+                  s=os.fstat(fd)
+                  if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_nlink!=1 or s.st_mode&0o077:
+                      raise ValueError('unsafe preview lock')
+                  fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+              except BaseException:
+                  os.close(fd);raise
+              return fd
+          END_REVIEWED_FILE_7f894e846e84
+          cat > vault-intel.patch <<'END_REVIEWED_FILE_319b79e29902'
+          --- a/server/vault.py
+          +++ b/server/vault.py
+          @@ -2,7 +2,7 @@
+           JobBot encrypted storage.
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           * All personal data lives in an in-memory SQLite database. It is written to disk only as
+          -  AES-256-GCM ciphertext (jobbot.db.enc), using the open-source PyCA `cryptography` library.
+          +  AES-256-GCM ciphertext (jobbot.db.enc), using an explicit PyCryptodome research backend in this isolated candidate only.
+           * A random 256-bit data key encrypts the database. That key is itself stored only in wrapped
+             (encrypted) form, unlocked by one or more methods you choose:
+               - "os"         this computer's own secret store: Windows DPAPI (tied to your Windows login),
+          @@ -24,26 +24,15 @@
+           import time
+           from pathlib import Path
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          -try:
+          -    from cryptography.hazmat.primitives import hashes
+          -    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          -    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+          -except ImportError:  # pragma: no cover
+          -    AESGCM = None
+          +from vault_crypto_candidate import seal as candidate_seal, unseal as candidate_unseal, passphrase_kek, recovery_kek
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           MAGIC = b"JOBBOT-ENC1\n"
+           SCRYPT = {"n": 2 ** 16, "r": 8, "p": 1}
+          -MISSING_CRYPTO = (
+          -    "JobBot needs the open-source 'cryptography' package to keep your data encrypted.\n"
+          -    "Re-run the JobBot installer, or install it yourself:\n"
+          -    "  Windows:      py -m pip install --user cryptography\n"
+          -    "  Mac / Linux:  python3 -m pip install --user cryptography\n"
+          -    "  Debian/Ubuntu alternative: sudo apt install python3-cryptography")
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           def require_crypto():
+          -    if AESGCM is None:
+          -        raise SystemExit(MISSING_CRYPTO)
+          +    # Explicit candidate backend import already succeeded; no fallback.
+          +    return None
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           def b64(b):
+          @@ -55,15 +44,11 @@
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           def seal(key, data, purpose):
+          -    nonce = os.urandom(12)
+          -    return MAGIC + nonce + AESGCM(key).encrypt(nonce, data, MAGIC + purpose.encode())
+          +    return candidate_seal(key, data, purpose)
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           def unseal(key, blob, purpose):
+          -    if not blob.startswith(MAGIC):
+          -        raise ValueError("not a JobBot encrypted file")
+          -    n = len(MAGIC)
+          -    return AESGCM(key).decrypt(blob[n:n + 12], blob[n + 12:], MAGIC + purpose.encode())
+          +    return candidate_unseal(key, blob, purpose)
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           def atomic_write(path, data):
+          @@ -221,13 +206,11 @@
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           # --------------------------------------------------------------------------- key wrapping
+           def _scrypt(passphrase, salt, params=SCRYPT):
+          -    from cryptography.hazmat.primitives.kdf.scrypt import Scrypt  # works on every platform's Python build
+          -    return Scrypt(salt=salt, length=32, n=params["n"], r=params["r"], p=params["p"]).derive(passphrase.encode("utf-8"))
+          +    return passphrase_kek(passphrase, salt, params)
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           def _recovery_kek(code, salt):
+          -    raw = normalize_recovery(code).encode()
+          -    return HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=b"jobbot recovery key v1").derive(raw)
+          +    return recovery_kek(normalize_recovery(code), salt)
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+          JOBBOT_PATCH_BLANK_CONTEXT_V1
+           def normalize_recovery(code):
+          END_REVIEWED_FILE_319b79e29902
+          cat > vault_crypto_candidate.py <<'END_REVIEWED_FILE_71e3a33c3146'
+          """Explicit research backend; never silently falls back; not production-approved."""
+          import os
+          import Crypto
+          if getattr(Crypto,"__version__",None)!="4.8.0":raise ImportError("Reviewed PyCryptodome 4.8.0 candidate required; no fallback")
+          from Crypto.Cipher import AES
+          from Crypto.Protocol.KDF import scrypt,HKDF
+          from Crypto.Hash import SHA256
+          MAGIC=b"JOBBOT-ENC1\n"
+          PARAMS={"n":2**16,"r":8,"p":1}
+          def seal(key,data,purpose):
+              if not isinstance(key,bytes) or len(key)!=32:raise ValueError("AES-256 key required")
+              nonce=os.urandom(12)
+              cipher=AES.new(key,AES.MODE_GCM,nonce=nonce,mac_len=16)
+              cipher.update(MAGIC+purpose.encode())
+              encrypted,tag=cipher.encrypt_and_digest(data)
+              return MAGIC+nonce+encrypted+tag
+          def unseal(key,blob,purpose):
+              if not isinstance(key,bytes) or len(key)!=32:raise ValueError("AES-256 key required")
+              if not blob.startswith(MAGIC) or len(blob)<len(MAGIC)+12+16:raise ValueError("not a JobBot encrypted file")
+              n=len(MAGIC)
+              cipher=AES.new(key,AES.MODE_GCM,nonce=blob[n:n+12],mac_len=16)
+              cipher.update(MAGIC+purpose.encode())
+              # Authenticate before returning any plaintext.
+              return cipher.decrypt_and_verify(blob[n+12:-16],blob[-16:])
+          def passphrase_kek(passphrase,salt,params):
+              if not isinstance(salt,bytes) or len(salt)!=16 or any(type(params.get(k)) is not int or params[k]!=v for k,v in PARAMS.items()):
+                  raise ValueError("unsupported v0.7.0 scrypt parameters; no fallback")
+              return scrypt(passphrase.encode("utf-8"),salt,32,N=PARAMS["n"],r=PARAMS["r"],p=PARAMS["p"])
+          def recovery_kek(normalized,salt):
+              if not isinstance(salt,bytes) or len(salt)!=16:raise ValueError("unsupported recovery salt")
+              return HKDF(normalized.encode(),32,salt,SHA256,context=b"jobbot recovery key v1")
+          END_REVIEWED_FILE_71e3a33c3146
+          python3 -c 'from pathlib import Path; p=Path("guided-dashboard.patch"); p.write_text(p.read_text().replace("JOBBOT_PATCH_BLANK_CONTEXT_V1\n"," \n"))'
+          python3 -c 'from pathlib import Path; p=Path("guided-server.patch"); p.write_text(p.read_text().replace("JOBBOT_PATCH_BLANK_CONTEXT_V1\n"," \n"))'
+          python3 -c 'from pathlib import Path; p=Path("loopback-launch.patch"); p.write_text(p.read_text().replace("JOBBOT_PATCH_BLANK_CONTEXT_V1\n"," \n"))'
+          python3 -c 'from pathlib import Path; p=Path("vault-intel.patch"); p.write_text(p.read_text().replace("JOBBOT_PATCH_BLANK_CONTEXT_V1\n"," \n"))'
+          cat > SHA256SUMS <<'END_REVIEWED_HASHES'
+          ca15c0e5640800677d16f91da3d9cfb9fc1eebce5924fc5c1922188cc6ce610a  JobBotLauncher.swift
+          43d7f17bec9e78a3cf2c90f2b2c1c79840c05c3241c8c6cfda6a8e1295521633  RESEARCH.md
+          0b4f7f70d39e83d4361d5e4fcbe50ce2d4f0cfcc6acc63bc6e1a8ce6f63ce593  archive_guard.py
+          e4203ecda5f665d6de3abc89e3e6b415036dc26e79f6785eadc1017da999aace  build_intel.py
+          a2a74dbf406bc8d9871ba8ea8db8c9b9cdeac26da5f9f4687d1a499f1aee6ee5  first_run_models.py
+          a56069e7663354605b626217cfe7822cd8e0ae2f809d2f99db19222624441f39  golden-synthetic.json
+          ef3bff93ce68e9572b3c9655eb643b0faef0aedb81ebcccbf45ba347b3ed86d6  guided-dashboard.patch
+          ce2ed23ea4b11525bae09159deceb092df561f619a922c28873c5812fbbac34e  guided-server.patch
+          a81cba3b24902199f86c6f9b0ec15d11e25581ac5a81f0875287dfe17d50af2e  intel-lock.json
+          877818db4b7a07aea120fd6111d092d2e31077ef7f13dad9da34ef2112a2e66b  launch_preview.py
+          ce5cff69bd3c53a11f9a8a98394e293b77c8bf6fc2c2e534b9f89666232a0790  loopback-launch.patch
+          1d21624f5dbf6413531c35566b6450bf7be6ecfbff8fb66822b026242fce3682  macho_audit.py
+          e926943e926972f248ebaf9fab542ac9762c4299d975a7caeb79e9aa036b87b6  native_crypto_smoke.py
+          926b2198f1655b0678017171bfef272a2339868b5eea3fa5a7ee7b79d2e7f343  native_smoke_intel.py
+          78ed8356e0ed5c6b4ca26a285f0be53aea6c19b97c700c2b748edd0aabb9aecc  profile_guard.py
+          a510ee957202060c569b4ac376bce1f64eb1587b8816f28d6f62bfa31b336be8  vault-intel.patch
+          3392937019c8d1e68bd8a9400d20f70e33c316df71046a3253915cd41e59f002  vault_crypto_candidate.py
+          END_REVIEWED_HASHES
+          shasum -a 256 -c SHA256SUMS
+          python3 -B build_intel.py --arch x86_64 --repo "$GITHUB_REPOSITORY"
+          echo "Ephemeral research only; no artifact uploaded."
