@@ -1,0 +1,751 @@
+# Public dependency research only. Stage only; fresh exact owner authorization required to push.
+name: Intel public dependency research (one branch creation only)
+on:
+  push:
+    branches:
+      - ci/intel-public-dependency-once-20261225-finalaudit
+permissions: {}
+concurrency:
+  group: intel-public-dependency-once-20261225-finalaudit
+  cancel-in-progress: false
+jobs:
+  dependency-research:
+    if: >-
+      ${{ github.repository == 'fzckdd6f4d-ops/jobbot' && github.event_name == 'push' && github.ref == 'refs/heads/ci/intel-public-dependency-once-20261225-finalaudit' && github.event.created == true && github.event.deleted == false && github.event.forced == false && github.event.before == '0000000000000000000000000000000000000000' && github.event.after == github.sha && github.event.head_commit.id == github.sha && github.event.head_commit.message == 'Research only: one-shot public Intel dependency build' && github.run_attempt == 1 }}
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - name: Exact dependency-only research
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          test "$GITHUB_REPOSITORY" = fzckdd6f4d-ops/jobbot
+          test "$GITHUB_EVENT_NAME" = push
+          test "$GITHUB_REF" = refs/heads/ci/intel-public-dependency-once-20261225-finalaudit
+          /usr/bin/python3 -I -B - "$GITHUB_EVENT_PATH" "$GITHUB_SHA" <<'PY_EVENT_GUARD'
+          import json,re,sys
+          d=json.load(open(sys.argv[1],encoding='utf-8')); sha=sys.argv[2]
+          if not (re.fullmatch('[0-9a-f]{40}',sha) and d.get('ref')=='refs/heads/ci/intel-public-dependency-once-20261225-finalaudit' and d.get('created') is True and d.get('deleted') is False and d.get('forced') is False and d.get('before')=='0'*40 and d.get('after')==sha and isinstance(d.get('head_commit'),dict) and d['head_commit'].get('id')==sha and d['head_commit'].get('message')=='Research only: one-shot public Intel dependency build'):
+              raise SystemExit('Refused: not the exact new branch creation event')
+          PY_EVENT_GUARD
+          WORK="$(/usr/bin/mktemp -d /tmp/intel-dependency-research.XXXXXXXX)"
+          trap '/bin/rm -rf -- "$WORK"' EXIT
+          cd "$WORK"
+          cat > public-pins.json <<'END_PUBLIC_RESEARCH_public_pins_json'
+          [
+            {
+              "bytes": 22417057,
+              "filename": "runtime.tar.gz",
+              "sha256": "b97d29d167d50b9e266b853edfcf8a2ff7923fb063cdf72c7e8f62e4ea9fc2f6",
+              "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-apple-darwin-install_only.tar.gz"
+            },
+            {
+              "bytes": 53337293,
+              "filename": "openssl-3.5.10.tar.gz",
+              "sha256": "809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03",
+              "url": "https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz"
+            },
+            {
+              "bytes": 909613,
+              "filename": "cryptography-51.0.1.tar.gz",
+              "sha256": "1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483",
+              "url": "https://files.pythonhosted.org/packages/e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz"
+            },
+            {
+              "bytes": 184821,
+              "filename": "cffi-2.1.1-cp312-cp312-macosx_10_15_x86_64.whl",
+              "sha256": "c8c69575568085ba0b1b10c0249d779a214aea6f6522e949a0fc9fb0fcb449d0",
+              "url": "https://files.pythonhosted.org/packages/10/69/43965eccfdead3b9220015fd1320e117be8c6ed01a62ffab76eeb752f5d5/cffi-2.1.1-cp312-cp312-macosx_10_15_x86_64.whl"
+            },
+            {
+              "bytes": 11042599,
+              "filename": "maturin-1.17.0-py3-none-macosx_10_12_x86_64.whl",
+              "sha256": "ab0cc52cbb2c900e54e4ce8659a06db4121ebc4a9ffa63bff2e1d734885c7d8e",
+              "url": "https://files.pythonhosted.org/packages/50/d6/1bcdab0e2726957ad0500b13875fa347802ce1491d9b5b2cebefc0d85257/maturin-1.17.0-py3-none-macosx_10_12_x86_64.whl"
+            },
+            {
+              "bytes": 62600,
+              "filename": "pycparser-3.12-py3-none-any.whl",
+              "sha256": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+              "url": "https://files.pythonhosted.org/packages/b6/ae/315bbeee126a769cbde43cf4908acb4b40408d8bf8bbf334dd7368d8dadf/pycparser-3.12-py3-none-any.whl"
+            },
+            {
+              "bytes": 876263,
+              "filename": "setuptools-84.2.1-py3-none-any.whl",
+              "sha256": "ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2",
+              "url": "https://files.pythonhosted.org/packages/ef/55/6dc6d6bb953bdfc52519a0059592c52b6e3b8ad51cf8256dffceb55b0610/setuptools-84.2.1-py3-none-any.whl"
+            },
+            {
+              "bytes": 441183,
+              "filename": "pypdf-7.4.2-py3-none-any.whl",
+              "sha256": "50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7",
+              "url": "https://files.pythonhosted.org/packages/22/9e/d1dfa9f3fe72390050fff365c34137aab93f9d46771046fdd33ba0281ada/pypdf-7.4.2-py3-none-any.whl"
+            },
+            {
+              "bytes": 52783,
+              "filename": "crates/asn1-0.25.1.crate",
+              "sha256": "c8c471698abfbafd1307fa726d63fad5a01c4c44328fb35ae5e7f9d1d0b0713a",
+              "url": "https://static.crates.io/crates/asn1/asn1-0.25.1.crate"
+            },
+            {
+              "bytes": 9594,
+              "filename": "crates/asn1_derive-0.25.1.crate",
+              "sha256": "80e0938b96e7b7a78214c6367ade497f507b157cd45df7ed384a5afc795272c1",
+              "url": "https://static.crates.io/crates/asn1_derive/asn1_derive-0.25.1.crate"
+            },
+            {
+              "bytes": 93605,
+              "filename": "crates/base64-0.23.1.crate",
+              "sha256": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5",
+              "url": "https://static.crates.io/crates/base64/base64-0.23.1.crate"
+            },
+            {
+              "bytes": 51678,
+              "filename": "crates/bitflags-2.13.2.crate",
+              "sha256": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06",
+              "url": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate"
+            },
+            {
+              "bytes": 152352,
+              "filename": "crates/cc-1.12.0.crate",
+              "sha256": "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66",
+              "url": "https://static.crates.io/crates/cc/cc-1.12.0.crate"
+            },
+            {
+              "bytes": 9578,
+              "filename": "crates/cfg-if-1.0.5.crate",
+              "sha256": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600",
+              "url": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate"
+            },
+            {
+              "bytes": 32810,
+              "filename": "crates/find-msvc-tools-0.1.16.crate",
+              "sha256": "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8",
+              "url": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.16.crate"
+            },
+            {
+              "bytes": 7504,
+              "filename": "crates/foreign-types-0.3.2.crate",
+              "sha256": "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1",
+              "url": "https://static.crates.io/crates/foreign-types/foreign-types-0.3.2.crate"
+            },
+            {
+              "bytes": 5672,
+              "filename": "crates/foreign-types-shared-0.1.1.crate",
+              "sha256": "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b",
+              "url": "https://static.crates.io/crates/foreign-types-shared/foreign-types-shared-0.1.1.crate"
+            },
+            {
+              "bytes": 11517,
+              "filename": "crates/heck-0.5.0.crate",
+              "sha256": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea",
+              "url": "https://static.crates.io/crates/heck/heck-0.5.0.crate"
+            },
+            {
+              "bytes": 16014,
+              "filename": "crates/itoa-1.0.19.crate",
+              "sha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+              "url": "https://static.crates.io/crates/itoa/itoa-1.0.19.crate"
+            },
+            {
+              "bytes": 855401,
+              "filename": "crates/libc-0.2.191.crate",
+              "sha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+              "url": "https://static.crates.io/crates/libc/libc-0.2.191.crate"
+            },
+            {
+              "bytes": 35010,
+              "filename": "crates/once_cell-1.21.4.crate",
+              "sha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+              "url": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate"
+            },
+            {
+              "bytes": 316901,
+              "filename": "crates/openssl-0.10.82.crate",
+              "sha256": "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
+              "url": "https://static.crates.io/crates/openssl/openssl-0.10.82.crate"
+            },
+            {
+              "bytes": 5601,
+              "filename": "crates/openssl-macros-0.1.1.crate",
+              "sha256": "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c",
+              "url": "https://static.crates.io/crates/openssl-macros/openssl-macros-0.1.1.crate"
+            },
+            {
+              "bytes": 76886,
+              "filename": "crates/openssl-sys-0.9.118.crate",
+              "sha256": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
+              "url": "https://static.crates.io/crates/openssl-sys/openssl-sys-0.9.118.crate"
+            },
+            {
+              "bytes": 18770,
+              "filename": "crates/pem-4.0.0.crate",
+              "sha256": "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120",
+              "url": "https://static.crates.io/crates/pem/pem-4.0.0.crate"
+            },
+            {
+              "bytes": 21370,
+              "filename": "crates/pkg-config-0.3.34.crate",
+              "sha256": "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548",
+              "url": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.34.crate"
+            },
+            {
+              "bytes": 202705,
+              "filename": "crates/portable-atomic-1.15.0.crate",
+              "sha256": "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85",
+              "url": "https://static.crates.io/crates/portable-atomic/portable-atomic-1.15.0.crate"
+            },
+            {
+              "bytes": 59588,
+              "filename": "crates/proc-macro2-1.0.107.crate",
+              "sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+              "url": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate"
+            },
+            {
+              "bytes": 1345706,
+              "filename": "crates/pyo3-0.30.1.crate",
+              "sha256": "229ca13b8a15bb0d1487b81ab975bfcd97513416499a8312011b6036e42e0de4",
+              "url": "https://static.crates.io/crates/pyo3/pyo3-0.30.1.crate"
+            },
+            {
+              "bytes": 42996,
+              "filename": "crates/pyo3-build-config-0.30.1.crate",
+              "sha256": "70130e2b6dd1ee589a8788026a429561ca5c40fa7a2fa7914c2282eddae24700",
+              "url": "https://static.crates.io/crates/pyo3-build-config/pyo3-build-config-0.30.1.crate"
+            },
+            {
+              "bytes": 93717,
+              "filename": "crates/pyo3-ffi-0.30.1.crate",
+              "sha256": "5e7ff73c555c286d212d4ce7e5fbda845a973c4f61bd5f160f5f2c3c2a04d1c4",
+              "url": "https://static.crates.io/crates/pyo3-ffi/pyo3-ffi-0.30.1.crate"
+            },
+            {
+              "bytes": 9055,
+              "filename": "crates/pyo3-macros-0.30.1.crate",
+              "sha256": "c46d2e5862c7bb8207e3b639f713dda3c499933444784154c11d013c5a691b60",
+              "url": "https://static.crates.io/crates/pyo3-macros/pyo3-macros-0.30.1.crate"
+            },
+            {
+              "bytes": 97593,
+              "filename": "crates/pyo3-macros-backend-0.30.1.crate",
+              "sha256": "38b89f066f2ae72a2aef52d1537ca2fcd104440ebfadee06e97aa90738a25b9b",
+              "url": "https://static.crates.io/crates/pyo3-macros-backend/pyo3-macros-backend-0.30.1.crate"
+            },
+            {
+              "bytes": 31622,
+              "filename": "crates/quote-1.0.47.crate",
+              "sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+              "url": "https://static.crates.io/crates/quote/quote-1.0.47.crate"
+            },
+            {
+              "bytes": 23869,
+              "filename": "crates/self_cell-1.3.0.crate",
+              "sha256": "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813",
+              "url": "https://static.crates.io/crates/self_cell/self_cell-1.3.0.crate"
+            },
+            {
+              "bytes": 19332,
+              "filename": "crates/shlex-2.0.1.crate",
+              "sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+              "url": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate"
+            },
+            {
+              "bytes": 307407,
+              "filename": "crates/syn-2.0.119.crate",
+              "sha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+              "url": "https://static.crates.io/crates/syn/syn-2.0.119.crate"
+            },
+            {
+              "bytes": 314214,
+              "filename": "crates/syn-3.0.10.crate",
+              "sha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+              "url": "https://static.crates.io/crates/syn/syn-3.0.10.crate"
+            },
+            {
+              "bytes": 27375,
+              "filename": "crates/target-lexicon-0.13.6.crate",
+              "sha256": "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da",
+              "url": "https://static.crates.io/crates/target-lexicon/target-lexicon-0.13.6.crate"
+            },
+            {
+              "bytes": 48807,
+              "filename": "crates/unicode-ident-1.0.27.crate",
+              "sha256": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+              "url": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate"
+            },
+            {
+              "bytes": 228735,
+              "filename": "crates/vcpkg-0.2.15.crate",
+              "sha256": "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426",
+              "url": "https://static.crates.io/crates/vcpkg/vcpkg-0.2.15.crate"
+            }
+          ]
+          END_PUBLIC_RESEARCH_public_pins_json
+          cat > fetch_public_pins.py <<'END_PUBLIC_RESEARCH_fetch_public_pins_py'
+          """Exact public dependency bytes only; fail before build on incomplete inventory."""
+          import json,hashlib,sys,urllib.request,re,tempfile,os,shutil,time,hmac,signal
+          from urllib.parse import urlsplit
+          from pathlib import Path
+          HOSTS={'github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','files.pythonhosted.org','static.crates.io'}
+          def safe_url(v):
+              p=urlsplit(v)
+              if p.scheme!='https' or p.hostname not in HOSTS or p.username or p.password or p.port:raise ValueError('unsafe URL')
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,req,fp,code,msg,headers,newurl):
+                  safe_url(newurl)
+                  return super().redirect_request(req,fp,code,msg,headers,newurl)
+          def fetch(pins,root,opener=None,*,count=41):
+              if not isinstance(pins,list) or len(pins)!=count:raise ValueError('unexpected public input count')
+              clean=[];seen=set()
+              for item in pins:
+                  if not isinstance(item,dict) or set(item)!={'url','filename','bytes','sha256'}:raise ValueError('invalid pin')
+                  if not isinstance(item['url'],str) or not isinstance(item['filename'],str) or not re.fullmatch(r'[a-zA-Z0-9_.+/-]+',item['filename']):raise ValueError('invalid path or URL')
+                  safe_url(item['url']);path=Path(item['filename']);size=item['bytes'];digest=item['sha256']
+                  if path.is_absolute() or '..' in path.parts or not path.parts or path.as_posix()!=item['filename'] or path.as_posix().casefold() in seen:raise ValueError('unsafe pin path')
+                  seen.add(path.as_posix().casefold())
+                  if type(size) is not int or not 0<size<=64*1024*1024 or not isinstance(digest,str) or not re.fullmatch('[0-9a-f]{64}',digest):raise ValueError('public input bounds')
+                  clean.append((item['url'],path,size,digest))
+              if root.exists() or root.is_symlink():raise ValueError('output already exists')
+              opener=opener or urllib.request.build_opener(urllib.request.ProxyHandler({}),Redirect())
+              tmp=Path(tempfile.mkdtemp(prefix='.public-download-',dir=root.parent))
+              try:
+                  for url,path,size,digest in clean:
+                      target=tmp/path;target.parent.mkdir(parents=True,exist_ok=True)
+                      h=hashlib.sha256();n=0;deadline=time.monotonic()+300
+                      with opener.open(urllib.request.Request(url,headers={'User-Agent':'Intel-public-dependency-research/1','Accept-Encoding':'identity'}),timeout=30) as r,target.open('xb') as f:
+                          if r.status!=200 or r.headers.get('Content-Encoding','identity').lower()!='identity':raise ValueError('unexpected download response')
+                          if r.headers.get('Content-Length') is not None and r.headers.get('Content-Length')!=str(size):raise ValueError('unexpected content length')
+                          while True:
+                              if time.monotonic()>deadline:raise TimeoutError('public input deadline')
+                              chunk=r.read1(65536)
+                              if not chunk:break
+                              n+=len(chunk)
+                              if n>size:raise ValueError('public input overrun')
+                              h.update(chunk);f.write(chunk)
+                      if n!=size or not hmac.compare_digest(h.hexdigest(),digest):raise ValueError('public input hash/size mismatch')
+                  if root.exists() or root.is_symlink():raise ValueError('output appeared')
+                  os.rename(tmp,root)
+              finally:
+                  if tmp.exists():shutil.rmtree(tmp)
+              print('PASS exact public dependency input hashes')
+          def main():
+              def expired(*_):raise TimeoutError('total public download deadline')
+              signal.signal(signal.SIGALRM,expired);signal.alarm(600)
+              try:fetch(json.loads(Path(sys.argv[1]).read_text()),Path(sys.argv[2]))
+              finally:signal.alarm(0)
+          if __name__=='__main__':main()
+          END_PUBLIC_RESEARCH_fetch_public_pins_py
+          cat > prepare_archives.py <<'END_PUBLIC_RESEARCH_prepare_archives_py'
+          """Hash, guard and extract exact same immutable public input bytes, under private scratch."""
+          import argparse,hashlib,stat,tarfile,sys,io,os,tempfile,shutil
+          from pathlib import Path
+          sys.path.insert(0,str(Path(__file__).resolve().parent))
+          from archive_guard import tar_guard,validate_extracted_links
+          
+          def exact_bytes(path,sha,max_bytes=64*1024*1024):
+              with os.fdopen(os.open(path,os.O_RDONLY|os.O_NOFOLLOW),'rb') as f:
+                  st=os.fstat(f.fileno())
+                  if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or not 0<st.st_size<=max_bytes:raise ValueError('unsafe input file')
+                  body=f.read(max_bytes+1)
+              if len(body)!=st.st_size or hashlib.sha256(body).hexdigest()!=sha:raise ValueError('archive hash/size mismatch')
+              return body
+          
+          def extract(path,sha,out,rootname,max_total):
+              if out.exists() or out.is_symlink():raise ValueError('output already exists')
+              body=exact_bytes(path,sha)
+              tmp=Path(tempfile.mkdtemp(prefix='.archive-',dir=out.parent))
+              try:
+                  with tarfile.open(fileobj=io.BytesIO(body),mode='r:*') as t:
+                      members=tar_guard(t,max_count=30000,max_total=max_total)
+                      if {Path(m.name).parts[0] for m in members}!={rootname}:raise ValueError('unexpected archive root')
+                      t.extractall(tmp,members=members,filter='data')
+                  validate_extracted_links(tmp)
+                  if out.exists() or out.is_symlink():raise ValueError('output appeared')
+                  os.rename(tmp,out)
+              finally:
+                  if tmp.exists():shutil.rmtree(tmp)
+          
+          def main():
+              p=argparse.ArgumentParser();p.add_argument('archive',type=Path);p.add_argument('sha256');p.add_argument('output',type=Path);p.add_argument('rootname');p.add_argument('max_total',type=int)
+              a=p.parse_args()
+              if sys.version_info<(3,12):raise SystemExit('trusted builder Python 3.12+ required')
+              extract(a.archive,a.sha256,a.output,a.rootname,a.max_total)
+          if __name__=='__main__':main()
+          END_PUBLIC_RESEARCH_prepare_archives_py
+          cat > archive_guard.py <<'END_PUBLIC_RESEARCH_archive_guard_py'
+          """Conservative archive path policy for case-/normalization-insensitive target FS."""
+          import pathlib,stat,unicodedata
+          
+          def fold(s): return unicodedata.normalize('NFD',unicodedata.normalize('NFD',s).casefold())
+          def path_parts(name):
+              p=pathlib.PurePosixPath(name)
+              if not name or '\\' in name or '\x00' in name or p.is_absolute() or '..' in p.parts or not p.parts:
+                  raise ValueError('invalid archive path')
+              return p.parts
+          
+          def path_key(name):return '/'.join(fold(x) for x in path_parts(name))
+          
+          def aliases(parts,spellings):
+              for i in range(1,len(parts)+1):
+                  key='/'.join(fold(x) for x in parts[:i]); orig='/'.join(parts[:i])
+                  if spellings.setdefault(key,orig)!=orig:raise ValueError('archive normalized alias')
+          
+          def zip_names_guard(entries,max_total,max_member=64*1024*1024,max_count=20000):
+              names=set();total=0;spellings={}
+              for i,m in enumerate(entries,1):
+                  parts=path_parts(m.filename);aliases(parts,spellings);k=path_key(m.filename);mode=m.external_attr>>16
+                  if k in names or stat.S_ISLNK(mode) or (mode&0o7000):raise ValueError('unsafe wheel member')
+                  names.add(k);total+=m.file_size
+                  if i>max_count or m.file_size>max_member or total>max_total:raise ValueError('zip bounds')
+          
+          def tar_guard(iterator,max_count=30000,max_total=1024*1024*1024,max_member=256*1024*1024):
+              names={};members=[];links=set();total=0;spellings={}
+              for m in iterator:
+                  parts=path_parts(m.name);aliases(parts,spellings);k=path_key(m.name)
+                  if k in names:raise ValueError('archive normalized collision')
+                  names[k]=m;members.append(m)
+                  if len(members)>max_count:raise ValueError('archive count cap')
+                  if m.mode&0o7000:raise ValueError('special mode refused')
+                  if m.islnk() or not (m.isfile() or m.isdir() or m.issym()):raise ValueError('hardlink/special type refused')
+                  if m.isfile():
+                      total+=m.size
+                      if m.size<0 or m.size>max_member or total>max_total:raise ValueError('archive byte cap')
+                  if m.issym():
+                      path_parts(m.linkname) # no dotdot, absolute or empty targets; exact CPython links use bare names
+                      links.add(k)
+              for k,m in names.items():
+                  parts=k.split('/')
+                  if any('/'.join(parts[:i]) in names and not names['/'.join(parts[:i])].isdir() for i in range(1,len(parts))):raise ValueError('non-directory ancestor hazard')
+                  if m.issym():
+                      parent=path_parts(m.name)[:-1]; target=parent+path_parts(m.linkname)
+                      for i in range(1,len(target)+1):
+                          tk='/'.join(fold(x) for x in target[:i])
+                          if spellings.get(tk)!='/'.join(target[:i]) or tk in links:raise ValueError('symlink target missing, alias or chain')
+                      tk='/'.join(fold(x) for x in target)
+                      if tk not in names or not names[tk].isfile():raise ValueError('symlink target not exact regular member')
+              return members
+          
+          def validate_extracted_links(root):
+              for p in root.rglob('*'):
+                  if p.is_symlink():
+                      try:target=p.resolve(strict=True)
+                      except OSError as e:raise ValueError('unresolvable extracted link') from e
+                      if not target.is_relative_to(root.resolve()):raise ValueError('escaped extracted link')
+          END_PUBLIC_RESEARCH_archive_guard_py
+          cat > vendor_locked.py <<'END_PUBLIC_RESEARCH_vendor_locked_py'
+          """Offline data-only Cargo directory-source construction; no build or cargo execution."""
+          import argparse,hashlib,json,pathlib,re,stat,tarfile,tomllib,unicodedata,io,os,tempfile,shutil,sys
+          from pathlib import Path
+          sys.path.insert(0,str(Path(__file__).resolve().parent))
+          from archive_guard import fold,aliases
+          from prepare_archives import exact_bytes
+          def digest(p):
+              with p.open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+          def vendored(lock,archives,out,*,count=33):
+              data=tomllib.loads(lock.read_text())
+              packages=[p for p in data['package'] if 'source' in p]
+              if len(packages)!=count or data.get('version')!=4:raise ValueError('unexpected Cargo.lock')
+              expected={}
+              for p in packages:
+                  if p['source']!='registry+https://github.com/rust-lang/crates.io-index':raise ValueError('unexpected registry')
+                  name=p['name']+'-'+p['version']
+                  if not re.fullmatch(r'[A-Za-z0-9_.+-]+',name) or not re.fullmatch(r'[a-f0-9]{64}',p['checksum']) or name in expected:raise ValueError('invalid package')
+                  expected[name]=p['checksum']
+              if {p.name for p in archives.iterdir()}!={n+'.crate' for n in expected}:raise ValueError('crate inventory mismatch')
+              if out.exists() or out.is_symlink():raise ValueError('output already exists')
+              tmp=Path(tempfile.mkdtemp(prefix='.vendor-',dir=out.parent))
+              try:
+                  total=0;files=0;members=0
+                  for name,sha in sorted(expected.items()):
+                      dest=tmp/name;dest.mkdir();path_hashes={};names=set();spellings={}
+                      body=exact_bytes(archives/(name+'.crate'),sha,16*1024*1024)
+                      with tarfile.open(fileobj=io.BytesIO(body),mode='r:gz') as tar:
+                          for member in tar:
+                              members+=1
+                              if members>30000:raise ValueError("crate member bounds")
+                              path=pathlib.PurePosixPath(member.name)
+                              if (path.is_absolute() or '..' in path.parts or '\\' in member.name or not path.parts or path.parts[0]!=name
+                                  or member.mode&0o7000 or not (member.isdir() or member.isfile())):raise ValueError('unsafe crate member')
+                              aliases(path.parts,spellings);key='/'.join(fold(x) for x in path.parts)
+                              if key in names:raise ValueError('crate member collision')
+                              names.add(key)
+                              rel=pathlib.PurePosixPath(*path.parts[1:])
+                              if not rel.parts:
+                                  if not member.isdir():raise ValueError('invalid crate root')
+                                  continue
+                              target=dest.joinpath(*rel.parts)
+                              if member.isdir():target.mkdir(parents=True,exist_ok=True);continue
+                              if fold(rel.as_posix())=='.cargo-checksum.json':raise ValueError('unexpected checksum member')
+                              total+=member.size;files+=1
+                              if member.size>16*1024*1024 or total>128*1024*1024 or files>20000:raise ValueError('crate bounds')
+                              with tar.extractfile(member) as f:data=f.read(member.size+1)
+                              if len(data)!=member.size:raise ValueError('member length')
+                              target.parent.mkdir(parents=True,exist_ok=True)
+                              with target.open('xb') as f:f.write(data)
+                              target.chmod(0o755 if member.mode&0o111 else 0o644)
+                              path_hashes[rel.as_posix()]=hashlib.sha256(data).hexdigest()
+                      with (dest/'.cargo-checksum.json').open('x') as f:f.write(json.dumps({'files':path_hashes,'package':sha},sort_keys=True,separators=(',',':')))
+                  if out.exists() or out.is_symlink():raise ValueError('output appeared')
+                  os.rename(tmp,out)
+              finally:
+                  if tmp.exists():shutil.rmtree(tmp)
+              print(json.dumps({'packages':len(expected),'files':files,'unpacked_bytes':total},sort_keys=True))
+          def main():
+              p=argparse.ArgumentParser();p.add_argument('lock',type=Path);p.add_argument('archives',type=Path);p.add_argument('output',type=Path)
+              a=p.parse_args();vendored(a.lock,a.archives,a.output)
+          if __name__=='__main__':main()
+          END_PUBLIC_RESEARCH_vendor_locked_py
+          cat > verify_built_wheel.py <<'END_PUBLIC_RESEARCH_verify_built_wheel_py'
+          """Metadata/RECORD and thin native Intel wheel guard; no import or execution."""
+          import json,sys,zipfile,hashlib,re,csv,base64,io,stat,struct,unicodedata
+          from pathlib import Path,PurePosixPath
+          sys.path.insert(0,str(Path(__file__).resolve().parent))
+          from archive_guard import zip_names_guard
+          def native(raw):
+              if raw[:4] not in (b'\xcf\xfa\xed\xfe',b'\xfe\xed\xfa\xcf',b'\xca\xfe\xba\xbe',b'\xbe\xba\xfe\xca',b'\xce\xfa\xed\xfe',b'\xfe\xed\xfa\xce',b'\xca\xfe\xba\xbf',b'\xbf\xba\xfe\xca'):
+                  return False
+              if raw[:4]!=b'\xcf\xfa\xed\xfe':raise ValueError('not thin little-endian 64-bit Mach-O')
+              _,cpu,_,_,ncmds,size,_,_=struct.unpack_from('<8I',raw)
+              if cpu!=0x01000007 or ncmds>4096 or size>len(raw)-32:raise ValueError('not expected Intel Mach-O')
+              pos=32;mins=[]
+              for i in range(ncmds):
+                  cmd,n=struct.unpack_from('<II',raw,pos)
+                  if not 8<=n<=32+size-pos:raise ValueError('load command bounds')
+                  if cmd==0x32:
+                      if n<24:raise ValueError('truncated build version')
+                      platform,mn,sdk,_=struct.unpack_from('<4I',raw,pos+8)
+                      if platform!=1:raise ValueError('unexpected platform')
+                      mins.append(mn)
+                  elif cmd==0x24:
+                      if n<16:raise ValueError('truncated min version')
+                      mins.append(struct.unpack_from('<I',raw,pos+8)[0])
+                  pos+=n
+              if pos!=32+size or not mins or max(mins)>(14<<16):raise ValueError('deployment target exceeds Sonoma 14.0')
+              return max(mins)
+          def dependency_audit(raw):
+              """Strict thin Mach-O load command audit; own LC_ID_DYLIB is not a load."""
+              if len(raw)<32 or raw[:4]!=b'\xcf\xfa\xed\xfe':
+                  raise ValueError('dependency audit: not thin Intel 64-bit Mach-O')
+              _,cpu,subtype,filetype,ncmds,size,_,reserved=struct.unpack_from('<8I',raw)
+              if cpu!=0x01000007 or subtype!=3 or filetype not in (6,8) or reserved or not 0<ncmds<=4096 or size>len(raw)-32 or size%8:
+                  raise ValueError('dependency audit: unexpected header')
+              # Recognised non-loading commands for an ordinary x86_64 dylib/bundle.
+              # Other commands (including dynamic linker/prebound/FVMLIB) fail closed.
+              inert={0x2,0xb,0x19,0x1b,0x1d,0x22,0x80000022,0x26,0x29,0x2a,0x2b,0x2e,0x80000033,0x80000034,0x36}
+              loads={0xc,0x80000018,0x8000001f,0x20,0x80000023}
+              pos=32;end=32+size;ids=[];deps=[];rpaths=[];minos=[]
+              def string_at(pos,n,minimum):
+                  if n<minimum:raise ValueError('dependency audit: truncated string command')
+                  off=struct.unpack_from('<I',raw,pos+8)[0]
+                  if not minimum<=off<n:raise ValueError('dependency audit: invalid string offset')
+                  part=raw[pos+off:pos+n]
+                  nul=part.find(b'\0')
+                  if nul<=0 or any(part[nul+1:]):raise ValueError('dependency audit: invalid string termination')
+                  try:s=part[:nul].decode('ascii')
+                  except UnicodeError:raise ValueError('dependency audit: invalid library path') from None
+                  if any(ord(c)<33 or ord(c)>126 for c in s):raise ValueError('dependency audit: invalid library path')
+                  return s
+              def system_path(s):
+                  return (s.startswith(('/usr/lib/','/System/Library/')) and
+                          all(p not in ('','.','..') for p in s.split('/')[1:]))
+              def path_class(s):
+                  for prefix,name in (('@rpath/','rpath-relative'),('@loader_path/','loader-relative'),('@executable_path/','executable-relative'),('/opt/homebrew/','homebrew'),('/usr/local/','usr-local'),('/usr/lib/','malformed-system'),('/System/Library/','malformed-system')):
+                      if s.startswith(prefix):return name
+                  return 'other-absolute' if s.startswith('/') else 'relative'
+              def rejected_path(kind,cmd,s):
+                  raise ValueError(f'dependency audit: non-system {kind}, cmd={cmd:#x}, class={path_class(s)}, sha256={hashlib.sha256(s.encode()).hexdigest()}')
+              for _ in range(ncmds):
+                  if end-pos<8:raise ValueError('dependency audit: truncated load command')
+                  cmd,n=struct.unpack_from('<II',raw,pos)
+                  if n<8 or n%8 or n>end-pos:raise ValueError('dependency audit: load command bounds')
+                  if cmd in loads:
+                      s=string_at(pos,n,24)
+                      if not system_path(s):rejected_path('dylib load',cmd,s)
+                      deps.append(s)
+                  elif cmd==0xd:
+                      # Identity allowed only as an identity. A separate LOAD for this
+                      # same string still must satisfy system_path.
+                      ids.append(string_at(pos,n,24))
+                  elif cmd==0x8000001c:
+                      s=string_at(pos,n,12)
+                      if not system_path(s):rejected_path('rpath',cmd,s)
+                      rpaths.append(s)
+                  elif cmd==0x32:
+                      if n<24:raise ValueError('dependency audit: truncated build version')
+                      platform,mn,sdk,tools=struct.unpack_from('<4I',raw,pos+8)
+                      if platform!=1 or tools>(n-24)//8 or n!=24+tools*8:
+                          raise ValueError('dependency audit: wrong platform/tools')
+                      minos.append(mn)
+                  elif cmd==0x24:
+                      if n!=16:raise ValueError('dependency audit: malformed macOS minimum')
+                      minos.append(struct.unpack_from('<I',raw,pos+8)[0])
+                  elif cmd not in inert:
+                      raise ValueError(f'dependency audit: unrecognized load command {cmd:#x}, size={n}')
+                  pos+=n
+              if pos!=end:raise ValueError('dependency audit: command count/size mismatch')
+              if len(ids)!=(1 if filetype==6 else 0):raise ValueError(f'dependency audit: unexpected identity count {len(ids)}, filetype={filetype}')
+              if len(minos)!=1 or not 0<minos[0]<=(14<<16):raise ValueError(f'dependency audit: missing/conflicting deployment minimum, encoded={minos}')
+              if not deps:raise ValueError('dependency audit: no dylib loads')
+              return {'filetype':'dylib' if filetype==6 else 'bundle','identity_count':len(ids),'system_loads':len(deps),'system_rpaths':len(rpaths),'minimum_macos_encoded':minos[0]}
+          def verify(directory):
+              paths=list(directory.iterdir())
+              if len(paths)!=1:raise ValueError('expected one output')
+              p=paths[0];s=p.lstat()
+              if not stat.S_ISREG(s.st_mode) or s.st_nlink!=1 or not 0<s.st_size<=100*1024*1024:raise ValueError('unsafe output')
+              tag=re.fullmatch(r'cryptography-51\.0\.1-(cp(?:39|310|311|312))-(abi3|cp312)-macosx_((?:10|11|12|13|14))_([0-9]+)_x86_64\.whl',p.name)
+              if not tag or (tag[2]!='abi3' and tag[1]!=tag[2]) or (int(tag[3])>10 and int(tag[4])!=0) or not 0<=int(tag[4])<=15:raise ValueError('unexpected output tag')
+              tagv=(int(tag[3])<<16)|(int(tag[4])<<8)
+              with zipfile.ZipFile(p) as z:
+                  entries=z.infolist();zip_names_guard(entries,512*1024*1024)
+                  all_bytes=0
+                  def read_member(name):
+                      nonlocal all_bytes
+                      entry=z.getinfo(name);limit=64*1024*1024;buf=bytearray()
+                      with z.open(entry) as f:
+                          while True:
+                              block=f.read(65536)
+                              if not block:break
+                              buf.extend(block)
+                              if len(buf)>limit:raise ValueError('wheel member actual size bound')
+                      if len(buf)!=entry.file_size:raise ValueError('wheel member actual size mismatch')
+                      return bytes(buf)
+                  dist='cryptography-51.0.1.dist-info/'
+                  metadata=read_member(dist+'METADATA').decode()
+                  if not re.search(r'^Name: cryptography$',metadata,re.M|re.I) or not re.search(r'^Version: 51\.0\.1$',metadata,re.M):raise ValueError('wheel metadata identity')
+                  wheel=read_member(dist+'WHEEL').decode();tags=re.findall(r'^Tag: (.+)$',wheel,re.M)
+                  if tags!=['-'.join(p.name[:-4].split('-')[-3:])]:raise ValueError('native wheel tags')
+                  rec=dist+'RECORD';seen=set();count=0
+                  for name,digest,size in csv.reader(io.StringIO(read_member(rec).decode())):
+                      if name in seen:raise ValueError('duplicate RECORD')
+                      seen.add(name)
+                      if name==rec:
+                          if digest or size:raise ValueError('RECORD self hash')
+                          continue
+                      raw=read_member(name);all_bytes+=len(raw)
+                      if all_bytes>512*1024*1024:raise ValueError("actual wheel byte budget")
+                      if len(raw)!=int(size) or digest!='sha256='+base64.urlsafe_b64encode(hashlib.sha256(raw).digest()).decode().rstrip('='):raise ValueError('RECORD mismatch')
+                      v=native(raw)
+                      if v:
+                          if v>tagv:raise ValueError("wheel platform tag below native minimum")
+                          count+=1
+                      elif name.endswith((".so",".dylib")):raise ValueError("unrecognized native extension")
+                  if seen!={x.filename for x in entries if not x.is_dir()} or count<1:raise ValueError('wheel inventory/native absence')
+              with p.open('rb') as f:sha=hashlib.file_digest(f,'sha256').hexdigest()
+              return {'filename':p.name,'sha256':sha,'native_members':count}
+          if __name__=='__main__':
+              if len(sys.argv)==3 and sys.argv[1]=='--dependencies':
+                  p=Path(sys.argv[2]);st=p.lstat()
+                  if not stat.S_ISREG(st.st_mode) or not 0<st.st_size<=64*1024*1024:raise ValueError('dependency audit: invalid extension file')
+                  raw=p.read_bytes()
+                  if len(raw)!=st.st_size:raise ValueError('dependency audit: size changed')
+                  print(json.dumps(dependency_audit(raw),sort_keys=True))
+              elif len(sys.argv)==2:
+                  print(json.dumps(verify(Path(sys.argv[1])),sort_keys=True))
+              else:raise SystemExit('invalid verifier invocation')
+          END_PUBLIC_RESEARCH_verify_built_wheel_py
+          cat > build-requirements.lock <<'END_PUBLIC_RESEARCH_build_requirements_lock'
+          cffi==2.1.1 --hash=sha256:c8c69575568085ba0b1b10c0249d779a214aea6f6522e949a0fc9fb0fcb449d0
+          maturin==1.17.0 --hash=sha256:ab0cc52cbb2c900e54e4ce8659a06db4121ebc4a9ffa63bff2e1d734885c7d8e
+          pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+          setuptools==84.2.1 --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
+          END_PUBLIC_RESEARCH_build_requirements_lock
+          cat > public_probe.sh <<'END_PUBLIC_RESEARCH_public_probe_sh'
+          #!/bin/bash
+          set -euo pipefail
+          umask 077
+          # No checkout or app source. Only public pinned dependency research.
+          [ "$(/usr/bin/uname -m)" = x86_64 ] && [ "$(/usr/bin/uname -s)" = Darwin ] || exit 78
+          [ "${ImageVersion:-}" = 20261215.0925.1 ] || { echo 'Runner image changed; review current official image before retry'; exit 78; }
+          [ "${GITHUB_RUN_ATTEMPT:-}" = 1 ] || exit 78
+          /usr/bin/sw_vers
+          export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+          /usr/bin/xcodebuild -version | /usr/bin/grep -Fx 'Xcode 16.4'
+          /usr/bin/xcodebuild -version | /usr/bin/grep -Fx 'Build version 16F6'
+          SDKROOT=$(/usr/bin/xcrun --sdk macosx --show-sdk-path)
+          [ "$(/usr/bin/xcrun --sdk macosx --show-sdk-version)" = 15.5 ] || exit 78
+          RUSTC="$(rustup which --toolchain stable-x86_64-apple-darwin rustc)"
+          CARGO="$(rustup which --toolchain stable-x86_64-apple-darwin cargo)"
+          "$RUSTC" --version | /usr/bin/grep '^rustc 1\.100\.1 '
+          "$CARGO" --version | /usr/bin/grep '^cargo 1\.100\.1 '
+          BOOT="${RUNNER_TOOL_CACHE:?}/Python/3.12.10/x64/bin/python3"
+          "$BOOT" -I -B -c 'import platform;assert platform.python_version()=="3.12.10" and platform.machine()=="x86_64"'
+          export SDKROOT MACOSX_DEPLOYMENT_TARGET=14.0 ARCHFLAGS='-arch x86_64' RUSTC
+          CC="$(/usr/bin/xcrun --sdk macosx --find clang)"; [ -x "$CC" ]; export CC
+          PATH="$(dirname "$CARGO"):$(dirname "$RUSTC"):/usr/bin:/bin:/usr/sbin:/sbin"; export PATH
+          export HOME="$PWD/temp-home" CARGO_HOME="$PWD/cargo-home" CARGO_NET_OFFLINE=true TMPDIR="$PWD/temp"
+          export PIP_NO_INDEX=1 PIP_CONFIG_FILE=/dev/null PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONNOUSERSITE=1
+          unset SSL_CERT_FILE SSL_CERT_DIR SSLKEYLOGFILE OPENSSL_CONF OPENSSL_MODULES PYTHONPATH PYTHONHOME HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+          mkdir -p "$HOME" "$CARGO_HOME" "$TMPDIR" wheelhouse wheel-output
+          # Isolate network process from ambient credentials, proxies and TLS overrides.
+          /usr/bin/env -i PATH=/usr/bin:/bin HOME="$HOME" TMPDIR="$TMPDIR" "$BOOT" -I -B fetch_public_pins.py public-pins.json downloads
+          "$BOOT" -I -B prepare_archives.py downloads/runtime.tar.gz b97d29d167d50b9e266b853edfcf8a2ff7923fb063cdf72c7e8f62e4ea9fc2f6 runtime-extract python 1073741824
+          "$BOOT" -I -B prepare_archives.py downloads/cryptography-51.0.1.tar.gz 1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483 pyca-extract cryptography-51.0.1 67108864
+          "$BOOT" -I -B prepare_archives.py downloads/openssl-3.5.10.tar.gz 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03 openssl-extract openssl-3.5.10 268435456
+          SRC="$PWD/pyca-extract/cryptography-51.0.1"; OSSL="$PWD/openssl-extract/openssl-3.5.10"; RT="$PWD/runtime-extract/python"
+          [ "$(/usr/bin/shasum -a 256 "$SRC/Cargo.lock" | /usr/bin/awk '{print $1}')" = a88e4acb862ce365fc3053e6cad4aa4f238c3cea01d61e584f5466f2d70cbd99 ]
+          "$BOOT" -I -B vendor_locked.py "$SRC/Cargo.lock" downloads/crates "$PWD/vendor"
+          cat >"$CARGO_HOME/config.toml" <<EOF
+          [source.crates-io]
+          replace-with="vendored"
+          [source.vendored]
+          directory="$PWD/vendor"
+          [net]
+          offline=true
+          EOF
+          "$RT/bin/python3" -I -B -c 'import platform;assert platform.machine()=="x86_64" and platform.python_version()=="3.12.16"'
+          export OPENSSL_DIR="$PWD/openssl-install"
+          (cd "$OSSL"; ./Configure darwin64-x86_64-cc no-shared no-tests --libdir=lib --prefix="$OPENSSL_DIR" --openssldir="$OPENSSL_DIR/ssl"; /usr/bin/make -j2; /usr/bin/make install_sw)
+          [ -f "$OPENSSL_DIR/lib/libcrypto.a" ] && [ -f "$OPENSSL_DIR/lib/libssl.a" ]
+          export OPENSSL_STATIC=1 RUSTFLAGS='-C link-arg=-mmacosx-version-min=14.0'
+          cp downloads/*.whl wheelhouse/
+          "$RT/bin/python3" -I -B -m venv "$PWD/build-venv"
+          BP="$PWD/build-venv/bin/python3"
+          "$BP" -I -B -m pip --isolated --disable-pip-version-check install --no-index --no-cache-dir --no-deps --no-compile --only-binary=:all: --force-reinstall --require-hashes --find-links "$PWD/wheelhouse" -r build-requirements.lock
+          PROBE="$PWD"
+          export VIRTUAL_ENV="$PWD/build-venv" PATH="$PWD/build-venv/bin:$PATH"
+          (cd "$SRC"; "$PROBE/build-venv/bin/maturin" build --release --locked --offline --interpreter "$BP" --target x86_64-apple-darwin --out "$PROBE/wheel-output")
+          unset VIRTUAL_ENV
+          "$BOOT" -I -B verify_built_wheel.py wheel-output >built-wheel.json
+          WHEEL="$("$BOOT" -I -B -c 'import json;print(json.load(open("built-wheel.json"))["filename"])')"
+          WHASH="$("$BOOT" -I -B -c 'import json;print(json.load(open("built-wheel.json"))["sha256"])')"
+          cp "wheel-output/$WHEEL" wheelhouse/
+          cat >runtime.lock <<EOF
+          cffi==2.1.1 --hash=sha256:c8c69575568085ba0b1b10c0249d779a214aea6f6522e949a0fc9fb0fcb449d0
+          pycparser==3.12 --hash=sha256:a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e
+          pypdf==7.4.2 --hash=sha256:50c057d2928b337757944aff50d9da4f72666381f9f94f3684f490f1380bd3f7
+          cryptography==51.0.1 --hash=sha256:$WHASH
+          EOF
+          PY="$RT/bin/python3"
+          "$PY" -I -B -m pip --isolated --disable-pip-version-check install --no-index --no-cache-dir --no-deps --no-compile --only-binary=:all: --force-reinstall --require-hashes --find-links "$PWD/wheelhouse" -r runtime.lock
+          "$PY" -I -B -m pip --isolated --disable-pip-version-check check
+          "$PY" -I -B - "$PWD/wheel-output/$WHEEL" <<'PY_WHEEL_BIND'
+          import hashlib,sys,zipfile,pathlib,cryptography.hazmat.bindings._rust as m
+          p=pathlib.Path(m.__file__); names=[]
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names=[n for n in z.namelist() if n.startswith('cryptography/hazmat/bindings/') and pathlib.PurePosixPath(n).name==p.name]
+              assert len(names)==1 and hashlib.sha256(p.read_bytes()).digest()==hashlib.sha256(z.read(names[0])).digest()
+          print('PASS imported native extension matches exact built wheel bytes')
+          PY_WHEEL_BIND
+          "$PY" -I -B - <<'PY'
+          import cryptography,cffi,pypdf,pathlib,sys,platform,io
+          from cryptography.hazmat.backends.openssl.backend import backend
+          from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+          from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+          assert platform.machine()=="x86_64" and cryptography.__version__=="51.0.1" and cffi.__version__=="2.1.1" and pypdf.__version__=="7.4.2"
+          assert 'OpenSSL 3.5.10' in backend.openssl_version_text()
+          root=pathlib.Path(sys.executable).resolve().parents[1]
+          for m in (cryptography,cffi,pypdf):assert pathlib.Path(m.__file__).resolve().is_relative_to(root)
+          key=b'X'*32;nonce=b'0'*12;cipher=AESGCM(key);assert cipher.decrypt(nonce,cipher.encrypt(nonce,b'fictional',b'fixture'),b'fixture')==b'fictional'
+          ed=Ed25519PrivateKey.generate();ed.public_key().verify(ed.sign(b'fixture'),b'fixture')
+          b=io.BytesIO();w=pypdf.PdfWriter();w.add_blank_page(width=72,height=72);w.write(b);b.seek(0);assert len(pypdf.PdfReader(b).pages)==1
+          print('PASS native dependency import, static OpenSSL version, crypto and PDF primitives')
+          PY
+          SO="$("$PY" -I -B -c 'import cryptography.hazmat.bindings._rust as m;print(m.__file__)')"
+          /usr/bin/lipo -archs "$SO" | /usr/bin/grep -Fx x86_64 || { echo "FAIL native lipo architecture audit"; exit 1; }
+          /usr/bin/otool -L "$SO" >/dev/null || { echo "FAIL native otool command"; exit 1; }
+          "$BOOT" -I -B verify_built_wheel.py --dependencies "$SO"
+          printf 'PASS public dependency research only; generated wheel SHA256 %s; no retained artifact\n' "$WHASH"
+          END_PUBLIC_RESEARCH_public_probe_sh
+          /bin/bash public_probe.sh
